@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { Shell } from '@/components/Shell'
 import { Skeleton } from '@/components/ui/primitives'
 import { useAuth } from '@/hooks/useAuth'
@@ -14,6 +15,7 @@ import { Usage } from '@/pages/Usage'
 
 export function App() {
   const { me, loading } = useAuth()
+  const location = useLocation()
   const [theme, toggleTheme] = useTheme()
   const { signOut } = useAuth()
 
@@ -45,17 +47,22 @@ export function App() {
       onSignOut={signOut}
       pendingApprovals={pending}
     >
-      <Routes>
-        <Route path="/" element={<Navigate to="/ask" replace />} />
-        <Route path="/ask" element={<Ask />} />
-        <Route path="/sources" element={<Sources />} />
-        <Route path="/runs" element={<Runs />} />
-        <Route path="/approvals" element={<Approvals />} />
-        <Route path="/usage" element={<Usage />} />
-        {/* Any other path goes to Ask rather than to a 404: a deep link that
-            no longer exists should land somewhere useful. */}
-        <Route path="*" element={<Navigate to="/ask" replace />} />
-      </Routes>
+      {/* Inside the shell, so a screen that throws costs the screen and not
+          the navigation. Keyed on the path: walking away from a broken
+          screen is the first thing anyone tries, and it has to work. */}
+      <ErrorBoundary resetKey={location.pathname} keepsNavigation>
+        <Routes>
+          <Route path="/" element={<Navigate to="/ask" replace />} />
+          <Route path="/ask" element={<Ask />} />
+          <Route path="/sources" element={<Sources />} />
+          <Route path="/runs" element={<Runs />} />
+          <Route path="/approvals" element={<Approvals />} />
+          <Route path="/usage" element={<Usage />} />
+          {/* Any other path goes to Ask rather than to a 404: a deep link
+              that no longer exists should land somewhere useful. */}
+          <Route path="*" element={<Navigate to="/ask" replace />} />
+        </Routes>
+      </ErrorBoundary>
     </Shell>
   )
 }

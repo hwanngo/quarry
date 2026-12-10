@@ -226,6 +226,13 @@ export const enUS: Dictionary = {
   },
   // Every ErrorCode the backend can send. A code with no entry here falls
   // back to its own name, which is ugly on purpose: it should be noticed.
+  crash: {
+    title: 'This screen stopped working',
+    body: 'Nothing you had saved is affected. Trying again often clears it; reloading almost always does.',
+    bodyWithNav: 'The rest of Quarry is fine — the menu still works, and nothing you had saved is affected. Trying again often clears it.',
+    detail: 'Technical detail',
+    reload: 'Reload the page',
+  },
   error: {
     CONFIG_INVALID: 'The server configuration is not valid.',
     MODEL_NOT_CONFIGURED: 'No model named {model} is configured.',

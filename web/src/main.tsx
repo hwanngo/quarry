@@ -3,6 +3,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import { App } from './App'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { AuthProvider } from './hooks/useAuth'
 import { I18nProvider } from './hooks/useI18nProvider'
 import { ApiError } from './lib/api'
@@ -29,11 +30,17 @@ createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <I18nProvider>
-        <AuthProvider>
-          <BrowserRouter>
-            <App />
-          </BrowserRouter>
-        </AuthProvider>
+        {/* The outer net. The one inside the shell keeps the navigation
+            alive, which is the useful case; this one is for the shell or the
+            login screen itself failing, where there is nothing left to keep.
+            It sits under I18nProvider so it can still speak the language. */}
+        <ErrorBoundary>
+          <AuthProvider>
+            <BrowserRouter>
+              <App />
+            </BrowserRouter>
+          </AuthProvider>
+        </ErrorBoundary>
       </I18nProvider>
     </QueryClientProvider>
   </StrictMode>,

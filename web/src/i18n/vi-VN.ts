@@ -222,6 +222,13 @@ export const viVN: Dictionary = {
     optional: 'không bắt buộc',
     errorTitle: 'Có lỗi xảy ra',
   },
+  crash: {
+    title: 'Màn hình này đã ngừng hoạt động',
+    body: 'Không có gì bạn đã lưu bị ảnh hưởng. Thử lại thường là xong, tải lại trang thì gần như chắc chắn.',
+    bodyWithNav: 'Phần còn lại của Quarry vẫn bình thường — menu vẫn dùng được, và không có gì bạn đã lưu bị ảnh hưởng. Thử lại thường là xong.',
+    detail: 'Chi tiết kỹ thuật',
+    reload: 'Tải lại trang',
+  },
   error: {
     CONFIG_INVALID: 'Cấu hình máy chủ không hợp lệ.',
     MODEL_NOT_CONFIGURED: 'Không có mô hình nào tên {model} trong cấu hình.',

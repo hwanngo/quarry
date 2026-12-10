@@ -92,6 +92,8 @@ export interface Dictionary {
     | 'none' | 'yes' | 'no' | 'optional' | 'errorTitle',
     string
   >
+  /** Shown by the error boundary when a screen throws while rendering. */
+  crash: Record<'title' | 'body' | 'bodyWithNav' | 'detail' | 'reload', string>
   /** Keyed by the backend's stable SCREAMING_SNAKE error codes. */
   error: Record<ErrorCode, string>
 }
