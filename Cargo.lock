@@ -2171,6 +2171,27 @@ dependencies = [
 [[package]]
 name = "quarry-agent"
 version = "0.1.0"
+dependencies = [
+ "async-stream",
+ "async-trait",
+ "chrono",
+ "futures",
+ "insta",
+ "quarry-connectors",
+ "quarry-core",
+ "quarry-llm",
+ "quarry-retrieval",
+ "quarry-sandbox",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tracing",
+ "uuid",
+]
 
 [[package]]
 name = "quarry-api"

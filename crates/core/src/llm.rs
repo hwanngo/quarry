@@ -112,6 +112,14 @@ pub struct Usage {
     pub cached_in: u64,
 }
 
+impl Usage {
+    /// Tokens charged for this call. `cached_in` is already part of
+    /// `tokens_in`, so it is not added again.
+    pub fn total(&self) -> u64 {
+        self.tokens_in + self.tokens_out
+    }
+}
+
 impl std::ops::Add for Usage {
     type Output = Usage;
     fn add(self, rhs: Usage) -> Usage {

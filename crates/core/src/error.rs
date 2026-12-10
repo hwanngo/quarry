@@ -52,7 +52,17 @@ pub enum ErrorCode {
     ToolDenied,
     ApprovalRequired,
     ApprovalRejected,
+    ApprovalExpired,
     RunCancelled,
+    WallClockExceeded,
+    /// The model asked to write somewhere no one configured as writable.
+    WriteTargetNotAllowed,
+    /// Too many rows for a person to meaningfully review before approving.
+    WriteTooLarge,
+    /// This connector cannot write at all.
+    WriteNotSupported,
+    /// Retrieval found nothing to put in the prompt.
+    NoSchemaIndexed,
 
     // --- api ---
     Unauthorized,
@@ -71,9 +81,14 @@ impl ErrorCode {
         use ErrorCode::*;
         match self {
             Unauthorized => 401,
-            Forbidden | SqlTableNotAllowed | SqlColumnSensitive | ToolDenied => 403,
-            NotFound | SourceNotFound | FileNotFound | ToolNotFound => 404,
-            Conflict | ApprovalRejected => 409,
+            Forbidden
+            | SqlTableNotAllowed
+            | SqlColumnSensitive
+            | ToolDenied
+            | WriteTargetNotAllowed
+            | WriteNotSupported => 403,
+            NotFound | SourceNotFound | FileNotFound | ToolNotFound | NoSchemaIndexed => 404,
+            Conflict | ApprovalRejected | ApprovalExpired => 409,
             ValidationFailed
             | ToolInputInvalid
             | SqlParseFailed
@@ -83,9 +98,10 @@ impl ErrorCode {
             | FileFormatUnsupported
             | ConfigInvalid
             | ModelNotConfigured
-            | MissingApiKey => 422,
+            | MissingApiKey
+            | WriteTooLarge => 422,
             RateLimited | ProviderRateLimited => 429,
-            SqlTimeout => 504,
+            SqlTimeout | WallClockExceeded => 504,
             ProviderUnavailable | SourceUnreachable | SourceAuthFailed => 502,
             _ => 500,
         }
@@ -159,11 +175,28 @@ impl QuarryError {
     }
 
     /// What the model is allowed to see when we ask it to repair a failed call.
+    /// What the agent hands back to the model so it can repair its own call.
+    ///
+    /// Params are included, not just the code: `SQL_TABLE_NOT_ALLOWED` alone
+    /// tells the model nothing, while `allowed=orders, products` tells it what
+    /// to write instead. The same goes for an invented tool name — without the
+    /// real list, the model can only guess again.
     pub fn for_model(&self) -> String {
-        match &self.detail {
-            Some(d) => format!("{}: {d}", self.code.as_str()),
-            None => self.code.as_str().to_string(),
+        let mut s = self.code.as_str().to_string();
+        if !self.params.is_empty() {
+            let joined = self
+                .params
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            s.push_str(&format!(" ({joined})"));
         }
+        if let Some(d) = &self.detail {
+            s.push_str(": ");
+            s.push_str(d);
+        }
+        s
     }
 }
 

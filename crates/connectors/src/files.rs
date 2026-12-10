@@ -462,15 +462,81 @@ fn to_value(v: Option<ValueRef<'_>>) -> Value {
         Some(V::Double(f)) => Value::Float(f),
         Some(V::Text(b)) => Value::Text(String::from_utf8_lossy(b).into_owned()),
         Some(V::Blob(b)) => Value::Text(format!("<{} bytes>", b.len())),
-        // Decimal, dates, timestamps and nested types: stringify rather than
-        // route through f64, so exactness and timezone text both survive.
+        Some(V::HugeInt(i)) => Value::Text(i.to_string()),
+        // Exact, not routed through f64.
+        Some(V::Decimal(d)) => Value::Text(d.to_string()),
+        // Dates and timestamps have to come out as dates the model can read.
+        // The Debug form is `Timestamp(Microsecond, 1735689600000000)`, which
+        // tells a model nothing and makes it reason about epoch arithmetic
+        // instead of about the question.
+        Some(V::Date32(days)) => match chrono::DateTime::from_timestamp(days as i64 * 86_400, 0) {
+            Some(dt) => Value::Text(dt.date_naive().to_string()),
+            None => Value::Text(format!("{days} days after 1970-01-01")),
+        },
+        Some(V::Timestamp(unit, v)) => Value::Text(format_timestamp(unit, v)),
+        Some(V::Time64(unit, v)) => Value::Text(format_time(unit, v)),
+        // Lists, structs and maps: JSON-ish text is the best we can do, and
+        // it at least reads as data.
         Some(other) => Value::Text(format!("{other:?}")),
     }
+}
+
+/// Nanoseconds per unit, so one conversion covers every width DuckDB uses.
+fn nanos_per(unit: duckdb::types::TimeUnit) -> i64 {
+    use duckdb::types::TimeUnit as U;
+    match unit {
+        U::Second => 1_000_000_000,
+        U::Millisecond => 1_000_000,
+        U::Microsecond => 1_000,
+        U::Nanosecond => 1,
+    }
+}
+
+fn format_timestamp(unit: duckdb::types::TimeUnit, v: i64) -> String {
+    let nanos = v.saturating_mul(nanos_per(unit));
+    let secs = nanos.div_euclid(1_000_000_000);
+    let sub = nanos.rem_euclid(1_000_000_000) as u32;
+    match chrono::DateTime::from_timestamp(secs, sub) {
+        // Space-separated, not RFC 3339: this is what a SQL user expects to
+        // see and what the model will write back in a WHERE clause.
+        Some(dt) => dt.naive_utc().format("%Y-%m-%d %H:%M:%S").to_string(),
+        None => v.to_string(),
+    }
+}
+
+fn format_time(unit: duckdb::types::TimeUnit, v: i64) -> String {
+    let total_nanos = v.saturating_mul(nanos_per(unit));
+    let secs = total_nanos.div_euclid(1_000_000_000);
+    format!(
+        "{:02}:{:02}:{:02}",
+        secs / 3600,
+        (secs % 3600) / 60,
+        secs % 60
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_timestamp_reaches_the_model_as_a_date_not_as_epoch_arithmetic() {
+        use duckdb::types::TimeUnit as U;
+        // 2025-01-01 00:00:00 UTC.
+        assert_eq!(
+            format_timestamp(U::Microsecond, 1_735_689_600_000_000),
+            "2025-01-01 00:00:00"
+        );
+        assert_eq!(
+            format_timestamp(U::Second, 1_735_689_600),
+            "2025-01-01 00:00:00"
+        );
+        assert_eq!(
+            format_timestamp(U::Millisecond, 1_735_689_600_000),
+            "2025-01-01 00:00:00"
+        );
+        assert_eq!(format_time(U::Microsecond, 45_000_000_000), "12:30:00");
+    }
 
     #[test]
     fn file_names_become_identifiers_a_model_can_write_unquoted() {

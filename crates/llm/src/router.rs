@@ -32,6 +32,21 @@ pub enum RoutingReason {
     Pinned,
 }
 
+impl RoutingReason {
+    /// A stable key, not a sentence. The frontend localises it, the same way
+    /// it localises an error code — so en-US and vi-VN cannot drift.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::ManyTables => "many_tables",
+            Self::LongQuestion => "long_question",
+            Self::AnalyticalPhrasing => "analytical_phrasing",
+            Self::Escalated => "escalated",
+            Self::Pinned => "pinned",
+        }
+    }
+}
+
 /// Phrases that in practice mean multi-step work. Both languages, because 30%
 /// of the eval set is Vietnamese.
 const ANALYTICAL: &[&str] = &[

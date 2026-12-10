@@ -25,7 +25,8 @@ use serde_json::{Value, json};
 /// One scripted reply.
 #[derive(Debug, Clone)]
 pub struct Scripted {
-    /// Lower-cased substring that must appear in the last user message.
+    /// Lower-cased substring that must appear in the last message of the
+    /// conversation — a user turn on the first step, a tool result after that.
     /// Empty matches anything (useful as a final catch-all).
     pub when_contains: String,
     pub reply: MockReply,
@@ -146,31 +147,53 @@ impl MockModelServer {
 }
 
 /// Latest user text, across both protocols' message shapes.
-fn last_user_text(body: &Value) -> String {
+/// The text of the LAST message, whatever its role.
+///
+/// Scripting a multi-step agent run means replying to what the model just
+/// received, and that is usually a tool result rather than a user turn. Both
+/// protocols are covered: OpenAI puts a tool result in a `tool` message with
+/// a string `content`, Anthropic puts it in a `user` message holding
+/// `tool_result` blocks whose payload is under `content`.
+fn last_turn_text(body: &Value) -> String {
     let msgs = body["messages"].as_array().cloned().unwrap_or_default();
-    for m in msgs.iter().rev() {
-        if m["role"] != "user" {
-            continue;
-        }
-        return match &m["content"] {
-            Value::String(s) => s.clone(),
-            Value::Array(blocks) => blocks
-                .iter()
-                .filter_map(|b| b["text"].as_str())
-                .collect::<Vec<_>>()
-                .join(" "),
-            _ => String::new(),
-        };
+    let Some(m) = msgs.last() else {
+        return String::new();
+    };
+    text_of(&m["content"])
+}
+
+fn text_of(content: &Value) -> String {
+    match content {
+        Value::String(s) => s.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .map(|b| match b {
+                Value::String(s) => s.clone(),
+                _ => {
+                    // `text` for a text block, `content` for a tool_result
+                    // block, which may itself be a string or more blocks.
+                    let mut parts = Vec::new();
+                    if let Some(s) = b["text"].as_str() {
+                        parts.push(s.to_string());
+                    }
+                    if !b["content"].is_null() {
+                        parts.push(text_of(&b["content"]));
+                    }
+                    parts.join(" ")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+        _ => String::new(),
     }
-    String::new()
 }
 
 fn take_reply(inner: &Arc<Mutex<Inner>>, body: &Value) -> Option<MockReply> {
-    let question = last_user_text(body).to_lowercase();
+    let turn = last_turn_text(body).to_lowercase();
     let mut g = inner.lock();
     g.requests.push(body.clone());
     let idx = g.script.iter().position(|s| {
-        !s.consumed && (s.when_contains.is_empty() || question.contains(&s.when_contains))
+        !s.consumed && (s.when_contains.is_empty() || turn.contains(&s.when_contains))
     })?;
     g.script[idx].consumed = true;
     Some(g.script[idx].reply.clone())
@@ -183,7 +206,7 @@ fn unscripted(body: &Value) -> Response {
             "error": {
                 "message": format!(
                     "mock model server has no script for: {:?}",
-                    last_user_text(body)
+                    last_turn_text(body)
                 ),
                 "type": "mock_unscripted"
             }

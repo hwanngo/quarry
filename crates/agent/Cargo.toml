@@ -1,7 +1,38 @@
 [package]
 name = "quarry-agent"
+description = "The agent loop: plan, call tools, observe, with step and budget limits"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
 
 [dependencies]
+quarry-core.workspace = true
+quarry-llm.workspace = true
+quarry-sandbox.workspace = true
+quarry-connectors.workspace = true
+quarry-retrieval.workspace = true
+tokio = { workspace = true }
+tokio-stream.workspace = true
+tokio-util.workspace = true
+async-stream.workspace = true
+futures.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+tracing.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+sqlx.workspace = true
+
+[dev-dependencies]
+quarry-llm = { workspace = true, features = ["mock"] }
+quarry-connectors = { workspace = true }
+insta.workspace = true
+tokio = { workspace = true }
