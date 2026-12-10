@@ -34,7 +34,7 @@ tower = { version = "0.5", features = ["util", "timeout", "limit"] }
 tower-http = { version = "0.7", features = ["trace", "cors", "compression-gzip", "fs", "limit", "timeout"] }
 http = "1"
 bytes = "1"
-reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "rustls", "rustls-native-certs", "charset", "http2", "gzip"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "rustls", "rustls-native-certs", "charset", "http2", "gzip", "query"] }
 eventsource-stream = "0.2"
 
 # --- data ---

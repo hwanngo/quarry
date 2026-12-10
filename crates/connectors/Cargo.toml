@@ -1,7 +1,41 @@
 [package]
 name = "quarry-connectors"
+description = "Data source connectors: Postgres, local files via DuckDB, Google Sheets, REST"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# DuckDB bundles a C++ core, so a full build is slow. It is default-on because
+# the files connector is part of the product, and `--no-default-features`
+# exists for the fast lint/typecheck pass in CI.
+default = ["files"]
+files = ["dep:duckdb"]
 
 [dependencies]
+quarry-core.workspace = true
+quarry-sandbox.workspace = true
+tokio = { workspace = true }
+async-trait.workspace = true
+futures.workspace = true
+sqlx.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+chrono.workspace = true
+rust_decimal.workspace = true
+uuid.workspace = true
+urlencoding.workspace = true
+tempfile.workspace = true
+duckdb = { workspace = true, features = ["bundled"], optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+wiremock.workspace = true

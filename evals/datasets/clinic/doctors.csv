@@ -1,0 +1,13 @@
+doctor_id,name,specialty,consult_fee_vnd
+1,Dr. A,Dermatology,325000
+2,Dr. B,Paediatrics,350000
+3,Dr. C,Dentistry,375000
+4,Dr. D,Cardiology,400000
+5,Dr. E,General,425000
+6,Dr. F,Dermatology,450000
+7,Dr. G,Paediatrics,475000
+8,Dr. H,Dentistry,500000
+9,Dr. I,Cardiology,525000
+10,Dr. J,General,550000
+11,Dr. K,Dermatology,575000
+12,Dr. L,Paediatrics,600000

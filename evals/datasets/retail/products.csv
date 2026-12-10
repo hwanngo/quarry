@@ -1,0 +1,61 @@
+product_id,name,category,unit_cost_vnd,unit_price_vnd,status
+1,Snack item 01,Snack,55400,105437,active
+2,Household item 02,Household,70500,146583,active
+3,Personal item 03,Personal care,99900,148266,active
+4,Frozen item 04,Frozen,115900,220697,active
+5,Beverage item 05,Beverage,63000,121319,active
+6,Snack item 06,Snack,139800,275092,active
+7,Household item 07,Household,38700,54683,active
+8,Personal item 08,Personal care,159700,221084,active
+9,Frozen item 09,Frozen,163500,306548,active
+10,Beverage item 10,Beverage,80100,142886,active
+11,Snack item 11,Snack,53200,92048,discontinued
+12,Household item 12,Household,81400,119112,active
+13,Personal item 13,Personal care,52300,75980,active
+14,Frozen item 14,Frozen,146900,202458,active
+15,Beverage item 15,Beverage,137100,238522,active
+16,Snack item 16,Snack,108200,217470,active
+17,Household item 17,Household,161900,254316,active
+18,Personal item 18,Personal care,11400,19844,active
+19,Frozen item 19,Frozen,144100,241638,active
+20,Beverage item 20,Beverage,107800,152025,active
+21,Snack item 21,Snack,64600,91161,active
+22,Household item 22,Household,106900,141063,discontinued
+23,Personal item 23,Personal care,136600,216302,active
+24,Frozen item 24,Frozen,167000,338141,active
+25,Beverage item 25,Beverage,27700,51366,active
+26,Snack item 26,Snack,167700,280358,active
+27,Household item 27,Household,115600,240876,active
+28,Personal item 28,Personal care,142700,191587,active
+29,Frozen item 29,Frozen,39000,61513,active
+30,Beverage item 30,Beverage,140900,180839,active
+31,Snack item 31,Snack,140000,217601,active
+32,Household item 32,Household,65900,130897,active
+33,Personal item 33,Personal care,27300,50994,discontinued
+34,Frozen item 34,Frozen,112800,196454,active
+35,Beverage item 35,Beverage,53700,110676,active
+36,Snack item 36,Snack,85500,155357,active
+37,Household item 37,Household,60600,78526,active
+38,Personal item 38,Personal care,16600,24318,active
+39,Frozen item 39,Frozen,114500,158886,active
+40,Beverage item 40,Beverage,43700,71707,active
+41,Snack item 41,Snack,40300,64870,active
+42,Household item 42,Household,120000,189834,active
+43,Personal item 43,Personal care,41700,61724,active
+44,Frozen item 44,Frozen,64100,100815,discontinued
+45,Beverage item 45,Beverage,10400,19160,active
+46,Snack item 46,Snack,50500,80660,active
+47,Household item 47,Household,85200,144730,active
+48,Personal item 48,Personal care,147300,190064,active
+49,Frozen item 49,Frozen,176600,369068,active
+50,Beverage item 50,Beverage,115400,155723,active
+51,Snack item 51,Snack,119300,159613,active
+52,Household item 52,Household,117900,185147,active
+53,Personal item 53,Personal care,97200,199009,active
+54,Frozen item 54,Frozen,132500,196225,active
+55,Beverage item 55,Beverage,141900,244090,discontinued
+56,Snack item 56,Snack,44400,59544,active
+57,Household item 57,Household,33800,64188,active
+58,Personal item 58,Personal care,50700,70706,active
+59,Frozen item 59,Frozen,107700,224476,active
+60,Beverage item 60,Beverage,41600,52470,active
