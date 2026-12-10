@@ -512,3 +512,84 @@ fn event_kind(e: &AgentEvent) -> &'static str {
         AgentEvent::Finished(_) => "finished",
     }
 }
+
+#[tokio::test]
+async fn a_provider_that_accepts_the_connection_and_goes_quiet_still_ends_the_run() {
+    // Found in a real run: the local model server had wedged, so the HTTP
+    // request was accepted and never answered. The per-iteration wall-clock
+    // check could not fire, because the loop was inside the step that never
+    // returned, and the UI sat on "chose a model" indefinitely.
+    //
+    // The HTTP client's own timeout is minutes long on purpose — a cold model
+    // takes that long to load its weights — so it is not the thing that
+    // rescues this. The run's own bound has to.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = silent.local_addr().expect("addr");
+    tokio::spawn(async move {
+        // Accept and hold: never write a byte, never close.
+        let mut held = Vec::new();
+        while let Ok((socket, _)) = silent.accept().await {
+            held.push(socket);
+        }
+    });
+
+    let yaml = serde_json::to_string(&json!({
+        "models": [{
+            "name": "fast", "protocol": "openai",
+            "base_url": format!("http://{addr}/v1"), "model": "wedged",
+            "timeout_s": 600
+        }],
+        "routing": {"default": "fast"},
+        "cache": {"enabled": false}
+    }))
+    .unwrap();
+    let wedged = Arc::new(
+        Gateway::new(Arc::new(Config::from_yaml(&yaml).expect("config"))).expect("gateway"),
+    );
+
+    let connector = connector().await;
+    let tables = connector.list_tables().await.expect("tables");
+    let policy = SqlPolicy::new(Dialect::Duckdb)
+        .with_row_limit(1000)
+        .with_allowlist(Allowlist::from_tables(
+            tables.iter().map(|t| t.qualified_name()),
+        ));
+    let sql_ctx = Arc::new(SqlToolContext::new(connector, policy, 20));
+    let registry = ToolRegistry::new().with(quarry_agent::tools::read_tools(sql_ctx.clone()));
+    let agent = Agent::new(
+        wedged,
+        registry,
+        sql_ctx,
+        AgentConfig {
+            wall_clock: Duration::from_millis(600),
+            ..AgentConfig::default()
+        },
+    );
+
+    // Built before the clock starts: opening DuckDB over the sample CSVs
+    // takes seconds, and timing it here would measure the fixture rather than
+    // the bound.
+    let req = request("How many orders are there?").await;
+
+    let (tx, mut rx) = mpsc::channel(64);
+    let started = std::time::Instant::now();
+    let outcome = agent.run(req, tx, CancellationToken::new()).await;
+    let elapsed = started.elapsed();
+
+    assert_eq!(outcome.error_code, Some(ErrorCode::WallClockExceeded));
+    assert!(!outcome.status.is_answer());
+    // Near its own bound, not near the HTTP client's ten-minute one.
+    assert!(elapsed < Duration::from_secs(3), "took {elapsed:?}");
+
+    // And the caller is told, rather than left holding an open channel.
+    let mut events = Vec::new();
+    while let Some(event) = rx.recv().await {
+        events.push(event);
+    }
+    assert!(
+        matches!(events.last(), Some(AgentEvent::Finished(_))),
+        "the run must report an outcome: {events:?}"
+    );
+}

@@ -134,7 +134,32 @@ impl Agent {
         cancel: CancellationToken,
     ) -> RunOutcome {
         let started = Instant::now();
-        match self.run_inner(&req, &events, &cancel, started).await {
+
+        // The wall clock bounds the WHOLE run, not just the gaps between
+        // steps. The per-iteration check below cannot stop a step that never
+        // ends, and a provider that accepts a connection and then goes quiet
+        // is exactly that: found in a real run against a local model that had
+        // wedged, where the agent sat at "chose a model" indefinitely while a
+        // 180s bound was configured and never fired.
+        //
+        // The HTTP client's own timeout is deliberately long, because a cold
+        // model legitimately takes minutes to load its weights. That is the
+        // provider's budget, not the run's.
+        let bounded = tokio::time::timeout(
+            self.config.wall_clock,
+            self.run_inner(&req, &events, &cancel, started),
+        );
+
+        let result = match bounded.await {
+            Ok(result) => result,
+            Err(_) => Err(err!(
+                WallClockExceeded,
+                limit_s = self.config.wall_clock.as_secs().to_string(),
+                elapsed_ms = started.elapsed().as_millis().to_string()
+            )),
+        };
+
+        match result {
             Ok(outcome) => {
                 let _ = events.send(AgentEvent::Finished(outcome.clone())).await;
                 outcome
