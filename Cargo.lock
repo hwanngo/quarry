@@ -2715,6 +2715,21 @@ dependencies = [
 [[package]]
 name = "quarry-eval"
 version = "0.1.0"
+dependencies = [
+ "chrono",
+ "quarry-agent",
+ "quarry-connectors",
+ "quarry-core",
+ "quarry-llm",
+ "quarry-sandbox",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+]
 
 [[package]]
 name = "quarry-llm"
@@ -2746,6 +2761,17 @@ dependencies = [
 [[package]]
 name = "quarry-mcp"
 version = "0.1.0"
+dependencies = [
+ "quarry-agent",
+ "quarry-connectors",
+ "quarry-core",
+ "quarry-sandbox",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
 
 [[package]]
 name = "quarry-retrieval"

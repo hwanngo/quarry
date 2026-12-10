@@ -48,18 +48,7 @@ async fn start(url: &str) -> Server {
         .with_test_writer()
         .try_init();
     let mock = Arc::new(MockModelServer::start().await);
-    let yaml = serde_json::to_string(&json!({
-        "models": [
-            {"name": "fast", "protocol": "openai",
-             "base_url": mock.openai_base_url(), "model": "mock-fast"},
-            {"name": "smart", "protocol": "openai",
-             "base_url": mock.openai_base_url(), "model": "mock-smart"}
-        ],
-        "routing": {"default": "fast", "hard_questions": "smart"},
-        "cache": {"enabled": false}
-    }))
-    .unwrap();
-    let config = Arc::new(Config::from_yaml(&yaml).expect("config"));
+    let config = Arc::new(mock.config());
 
     let server_config = ServerConfig {
         bind: "127.0.0.1:0".into(),

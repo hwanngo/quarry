@@ -35,11 +35,21 @@ pub struct Response {
 
 impl Response {
     pub fn ok(id: Value, result: Value) -> Self {
-        Self { jsonrpc: "2.0", id, result: Some(result), error: None }
+        Self {
+            jsonrpc: "2.0",
+            id,
+            result: Some(result),
+            error: None,
+        }
     }
 
     pub fn err(id: Value, error: RpcError) -> Self {
-        Self { jsonrpc: "2.0", id, result: None, error: Some(error) }
+        Self {
+            jsonrpc: "2.0",
+            id,
+            result: None,
+            error: Some(error),
+        }
     }
 }
 
@@ -53,15 +63,27 @@ pub struct RpcError {
 
 impl RpcError {
     pub fn parse_error(detail: impl std::fmt::Display) -> Self {
-        Self { code: -32700, message: format!("could not parse the request: {detail}"), data: None }
+        Self {
+            code: -32700,
+            message: format!("could not parse the request: {detail}"),
+            data: None,
+        }
     }
 
     pub fn method_not_found(method: &str) -> Self {
-        Self { code: -32601, message: format!("unknown method: {method}"), data: None }
+        Self {
+            code: -32601,
+            message: format!("unknown method: {method}"),
+            data: None,
+        }
     }
 
     pub fn invalid_params(detail: impl std::fmt::Display) -> Self {
-        Self { code: -32602, message: detail.to_string(), data: None }
+        Self {
+            code: -32602,
+            message: detail.to_string(),
+            data: None,
+        }
     }
 
     /// A Quarry error, with its stable code in `data` so a client that knows
@@ -108,7 +130,8 @@ mod tests {
     #[test]
     fn a_successful_response_has_no_error_key_at_all() {
         // A null `error` makes some clients treat the call as failed.
-        let out = serde_json::to_value(Response::ok(1.into(), serde_json::json!({"a": 1}))).unwrap();
+        let out =
+            serde_json::to_value(Response::ok(1.into(), serde_json::json!({"a": 1}))).unwrap();
         assert!(out.get("error").is_none());
         assert_eq!(out["jsonrpc"], "2.0");
     }
@@ -133,9 +156,10 @@ mod tests {
 
     #[test]
     fn an_internal_error_still_produces_a_well_formed_rpc_error() {
-        let out =
-            serde_json::to_value(RpcError::from_quarry(&QuarryError::new(ErrorCode::Internal)))
-                .unwrap();
+        let out = serde_json::to_value(RpcError::from_quarry(&QuarryError::new(
+            ErrorCode::Internal,
+        )))
+        .unwrap();
         assert_eq!(out["code"], -32000);
         assert_eq!(out["data"]["code"], "INTERNAL");
     }

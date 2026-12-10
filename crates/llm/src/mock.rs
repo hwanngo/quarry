@@ -30,6 +30,10 @@ pub struct Scripted {
     /// Empty matches anything (useful as a final catch-all).
     pub when_contains: String,
     pub reply: MockReply,
+    /// A reusable script is never consumed and is matched only after every
+    /// single-use one, so it acts as a standing reply. A suite of fifty eval
+    /// cases needs one of these, not fifty copies of the same line.
+    pub reusable: bool,
     /// Replies are consumed in order, so a multi-step agent run can be
     /// scripted turn by turn against the same question.
     pub consumed: bool,
@@ -117,10 +121,48 @@ impl MockModelServer {
         format!("http://{}", self.addr)
     }
 
+    /// A two-model `Config` pointing at this server, with the cache off.
+    ///
+    /// Every test that wants a working gateway needs exactly this, and a copy
+    /// per test file is a copy to keep in step with the config schema.
+    /// The cache is off because a test that scripts two different replies to
+    /// the same question would otherwise get the first one twice.
+    pub fn config(&self) -> quarry_core::Config {
+        let yaml = serde_json::to_string(&serde_json::json!({
+            "models": [
+                {"name": "fast", "protocol": "openai",
+                 "base_url": self.openai_base_url(), "model": "mock-fast"},
+                {"name": "smart", "protocol": "openai",
+                 "base_url": self.openai_base_url(), "model": "mock-smart"}
+            ],
+            "routing": {"default": "fast", "hard_questions": "smart"},
+            "cache": {"enabled": false}
+        }))
+        .expect("the mock config serialises");
+        quarry_core::Config::from_yaml(&yaml).expect("the mock config is valid")
+    }
+
     pub fn script(&self, when_contains: &str, reply: MockReply) -> &Self {
         self.inner.lock().script.push(Scripted {
             when_contains: when_contains.to_lowercase(),
             reply,
+            reusable: false,
+            consumed: false,
+        });
+        self
+    }
+
+    /// A standing reply to anything no single-use script matched, which stays
+    /// available however many times it is used.
+    ///
+    /// `script_any` is consumed after one call, which is right when scripting
+    /// the steps of one run; this is for the other case, where many
+    /// independent runs should all get the same answer.
+    pub fn script_always(&self, reply: MockReply) -> &Self {
+        self.inner.lock().script.push(Scripted {
+            when_contains: String::new(),
+            reply,
+            reusable: true,
             consumed: false,
         });
         self
@@ -192,10 +234,17 @@ fn take_reply(inner: &Arc<Mutex<Inner>>, body: &Value) -> Option<MockReply> {
     let turn = last_turn_text(body).to_lowercase();
     let mut g = inner.lock();
     g.requests.push(body.clone());
-    let idx = g.script.iter().position(|s| {
-        !s.consumed && (s.when_contains.is_empty() || turn.contains(&s.when_contains))
-    })?;
-    g.script[idx].consumed = true;
+    // Single-use scripts first, in order; a standing reply only if none of
+    // them matched, so adding one does not shadow the specific ones.
+    let matches = |s: &Scripted| s.when_contains.is_empty() || turn.contains(&s.when_contains);
+    let idx = g
+        .script
+        .iter()
+        .position(|s| !s.reusable && !s.consumed && matches(s))
+        .or_else(|| g.script.iter().position(|s| s.reusable && matches(s)))?;
+    if !g.script[idx].reusable {
+        g.script[idx].consumed = true;
+    }
     Some(g.script[idx].reply.clone())
 }
 
