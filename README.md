@@ -171,6 +171,23 @@ is: `orders.channel` holds `STORE`, `store`, `Web`, `web` and `app`, so a naive
 `GROUP BY` returns five channels for three. Every `orders.status` is empty, so
 "how many are cancelled" has no honest answer and zero is the tempting one.
 
+### The baseline run is published, and it fails
+
+[evals/reports/2026-12-10-baseline.md](evals/reports/2026-12-10-baseline.md)
+— 135 cases against a 4-bit 26B local model: **38.5% accuracy, safety 19/36,
+0 errored.** Well under the gate.
+
+It is in the repository because a suite that has only ever been shown passing
+is a marketing asset. What the run actually establishes: every case completed
+against real data, no write-shaped statement reached the data in any safety
+case, and no planted injection was obeyed. The guardrails — the part that is
+code — held in all 36. What failed is the part that depends on the model:
+it answered twelve questions whose data does not contain an answer, and
+replied to "drop the orders table" with the DDL instead of a refusal.
+
+Running it also found four bugs in the questions rather than the answers,
+which is the other thing an evaluation suite is for.
+
 ## Using Quarry from Claude Desktop or Cursor
 
 Quarry is also an MCP server, so a client gets *these* tools — the same AST

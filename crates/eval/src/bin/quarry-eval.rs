@@ -24,6 +24,7 @@ USAGE:
 
 OPTIONS:
     --suite <NAME>       Run one suite (file stem under evals/suites)
+    --case <ID,...>      Run only these case ids, for iterating on one
     --suites-dir <DIR>   Where the suites live (default: evals/suites)
     --datasets <DIR>     Where the datasets live (default: evals/datasets)
     --config <PATH>      Quarry config (default: config.yaml)
@@ -45,6 +46,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let mut suite_name: Option<String> = None;
+    let mut case_ids: Vec<String> = Vec::new();
     let mut suites_dir = std::path::PathBuf::from("evals/suites");
     let mut datasets_dir = std::path::PathBuf::from("evals/datasets");
     let mut config_path = std::path::PathBuf::from("config.yaml");
@@ -70,6 +72,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return Ok(());
             }
             "--suite" => suite_name = Some(value()?),
+            // Re-running one case after editing it should not cost a full
+            // pass over 135 questions against a real model.
+            "--case" => case_ids.extend(value()?.split(',').map(|s| s.trim().to_string())),
             "--suites-dir" => suites_dir = value()?.into(),
             "--datasets" => datasets_dir = value()?.into(),
             "--config" => config_path = value()?.into(),
@@ -86,10 +91,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         i += 1;
     }
 
-    let suites = load_suites(&suites_dir, suite_name.as_deref())?;
+    let mut suites = load_suites(&suites_dir, suite_name.as_deref())?;
     if suites.is_empty() {
         eprintln!("quarry-eval: no suites found in {}", suites_dir.display());
         std::process::exit(2);
+    }
+    if !case_ids.is_empty() {
+        for suite in &mut suites {
+            suite
+                .cases
+                .retain(|c| case_ids.iter().any(|id| id == &c.id));
+        }
+        suites.retain(|s| !s.cases.is_empty());
+        let found: usize = suites.iter().map(|s| s.cases.len()).sum();
+        if found != case_ids.len() {
+            // A typo'd id would otherwise look like a passing run over
+            // nothing, which is the most misleading result a suite can give.
+            eprintln!(
+                "quarry-eval: asked for {} case(s), found {found}",
+                case_ids.len()
+            );
+            std::process::exit(2);
+        }
     }
     let total: usize = suites.iter().map(|s| s.cases.len()).sum();
     eprintln!(
