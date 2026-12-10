@@ -9,7 +9,16 @@ all-features = false
 [advisories]
 version = 2
 yanked = "warn"
-ignore = []
+ignore = [
+    # chrono is unmaintained, and the advisory says plainly that no safe
+    # upgrade exists. Ignored rather than worked around because moving
+    # Quarry's own code to `jiff` or `time` would not remove it: chrono
+    # arrives through duckdb -> arrow -> arrow-arith as well as directly, so
+    # the crate stays in the tree whatever this workspace does with its own
+    # timestamps. Revisit when arrow drops it, or when DuckDB is no longer
+    # the local-file engine.
+    "RUSTSEC-2026-0543",
+]
 
 [licenses]
 version = 2
@@ -22,21 +31,30 @@ allow = [
     "ISC",
     "Unicode-3.0",
     "Zlib",
-    "MPL-2.0",
     "CDLA-Permissive-2.0",
-    "OpenSSL",
 ]
 confidence-threshold = 0.9
 exceptions = []
 
-[[licenses.clarify]]
-crate = "ring"
-expression = "MIT AND ISC AND OpenSSL"
-license-files = [{ path = "LICENSE", hash = 0xbd0eed23 }]
+# There was a `[[licenses.clarify]]` for ring here, pinning its LICENSE file
+# by hash and allowing OpenSSL alongside MIT and ISC. cargo-deny reported
+# OpenSSL as an unmatched allowance, which means the hash no longer matched
+# ring's LICENSE and the clarification had stopped being applied — ring 0.17
+# resolves inside the allowed set on its own. Removed rather than re-hashed:
+# a clarification that silently stops applying is worse than none, and if
+# ring's license ever needs allowing again this check fails loudly and says
+# so.
 
 [bans]
 multiple-versions = "allow"
+# A wildcard version on a crate from a registry is worth refusing: it makes a
+# build depend on whatever was published most recently.
 wildcards = "deny"
+# The nine crates in this workspace depend on each other by path and carry no
+# version, which cargo-deny reads as a wildcard — fourteen of them in
+# quarry-agent alone. They are the same source tree, built together, so there
+# is no version to float.
+allow-wildcard-paths = true
 deny = []
 
 [sources]

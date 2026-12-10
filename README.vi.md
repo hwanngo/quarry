@@ -43,7 +43,7 @@ tác nhân đã làm, và chi phí. Khi nó sai, bạn thấy được sai ở �
 ## Bắt đầu nhanh
 
 ```bash
-git clone https://github.com/hwan/quarry && cd quarry
+git clone https://github.com/hwanngo/quarry && cd quarry
 ```
 
 ```bash

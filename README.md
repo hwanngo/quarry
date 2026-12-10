@@ -67,7 +67,7 @@ and correct it, which teaches the system.
 ## Quick start
 
 ```bash
-git clone https://github.com/hwan/quarry && cd quarry
+git clone https://github.com/hwanngo/quarry && cd quarry
 ```
 
 ```bash

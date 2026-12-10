@@ -7,8 +7,14 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.90"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/hwan/quarry"
+repository = "https://github.com/hwanngo/quarry"
 authors = ["Hwan"]
+# None of these are libraries for anyone else; Quarry is one application in
+# nine crates. Saying so stops an accidental `cargo publish`, and it is what
+# lets cargo-deny's `allow-wildcard-paths` apply — it refuses to allow a
+# path dependency with no version on a crate that could be published, because
+# crates.io would reject it.
+publish = false
 
 [workspace.dependencies]
 # --- internal ---
