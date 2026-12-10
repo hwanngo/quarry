@@ -1,0 +1,36 @@
+[package]
+name = "quarry-core"
+description = "Shared types, traits, errors and config for Quarry"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml_ng.workspace = true
+schemars.workspace = true
+thiserror.workspace = true
+async-trait.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+futures.workspace = true
+regex.workspace = true
+once_cell.workspace = true
+tracing.workspace = true
+rust_decimal.workspace = true
+base64.workspace = true
+sha2.workspace = true
+aes-gcm.workspace = true
+rand.workspace = true
+utoipa.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+tokio.workspace = true

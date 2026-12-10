@@ -1,0 +1,239 @@
+//! Errors carry a stable machine code so the API can hand the frontend
+//! `{ code, params }` and let it localise the sentence. The backend never
+//! builds a user-facing sentence itself — that rule is what makes en-US and
+//! vi-VN stay in step.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+pub type Result<T, E = QuarryError> = std::result::Result<T, E>;
+
+/// Stable identifiers for everything that can go wrong. Never renamed once
+/// shipped: the frontend's locale files key off these strings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ErrorCode {
+    // --- configuration ---
+    ConfigInvalid,
+    ModelNotConfigured,
+    MissingApiKey,
+
+    // --- model gateway ---
+    ProviderUnavailable,
+    ProviderRateLimited,
+    ProviderBadResponse,
+    ContextWindowExceeded,
+    TokenBudgetExceeded,
+
+    // --- sql guardrails ---
+    SqlParseFailed,
+    SqlMultipleStatements,
+    SqlWriteBlocked,
+    SqlFunctionBlocked,
+    SqlTableNotAllowed,
+    SqlColumnSensitive,
+    SqlTimeout,
+    SqlRowLimitExceeded,
+
+    // --- connectors ---
+    SourceNotFound,
+    SourceUnreachable,
+    SourceAuthFailed,
+    QueryFailed,
+    FileNotFound,
+    FileFormatUnsupported,
+
+    // --- agent ---
+    StepLimitReached,
+    ToolNotFound,
+    ToolInputInvalid,
+    ToolDenied,
+    ApprovalRequired,
+    ApprovalRejected,
+    RunCancelled,
+
+    // --- api ---
+    Unauthorized,
+    Forbidden,
+    NotFound,
+    Conflict,
+    ValidationFailed,
+    RateLimited,
+    Internal,
+}
+
+impl ErrorCode {
+    /// HTTP status to answer with. Kept next to the code so the API layer has
+    /// no second mapping table to drift from.
+    pub fn http_status(self) -> u16 {
+        use ErrorCode::*;
+        match self {
+            Unauthorized => 401,
+            Forbidden | SqlTableNotAllowed | SqlColumnSensitive | ToolDenied => 403,
+            NotFound | SourceNotFound | FileNotFound | ToolNotFound => 404,
+            Conflict | ApprovalRejected => 409,
+            ValidationFailed
+            | ToolInputInvalid
+            | SqlParseFailed
+            | SqlMultipleStatements
+            | SqlWriteBlocked
+            | SqlFunctionBlocked
+            | FileFormatUnsupported
+            | ConfigInvalid
+            | ModelNotConfigured
+            | MissingApiKey => 422,
+            RateLimited | ProviderRateLimited => 429,
+            SqlTimeout => 504,
+            ProviderUnavailable | SourceUnreachable | SourceAuthFailed => 502,
+            _ => 500,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        // Round-trips through the serde rename so there is one spelling only.
+        match serde_json::to_value(self) {
+            Ok(serde_json::Value::String(s)) => Box::leak(s.into_boxed_str()),
+            _ => "INTERNAL",
+        }
+    }
+
+    /// `true` when retrying the same request might succeed.
+    pub fn is_transient(self) -> bool {
+        use ErrorCode::*;
+        matches!(
+            self,
+            ProviderUnavailable | ProviderRateLimited | SourceUnreachable | RateLimited | SqlTimeout
+        )
+    }
+}
+
+/// The one error type crossing crate boundaries.
+///
+/// `params` holds the values the frontend interpolates into its translated
+/// string (table name, limit, elapsed ms…). `detail` is for logs and for
+/// handing a query error back to the model so it can fix its own SQL — it is
+/// never shown raw to an end user.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QuarryError {
+    pub code: ErrorCode,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+impl QuarryError {
+    pub fn new(code: ErrorCode) -> Self {
+        Self { code, params: BTreeMap::new(), detail: None }
+    }
+
+    /// Add a value the localised message can interpolate.
+    pub fn param(mut self, key: impl Into<String>, value: impl fmt::Display) -> Self {
+        self.params.insert(key.into(), value.to_string());
+        self
+    }
+
+    /// Add developer-facing detail. Shown in logs, traces, and to the model
+    /// during self-repair — not in the UI.
+    pub fn detail(mut self, detail: impl fmt::Display) -> Self {
+        self.detail = Some(detail.to_string());
+        self
+    }
+
+    pub fn http_status(&self) -> u16 {
+        self.code.http_status()
+    }
+
+    pub fn is_transient(&self) -> bool {
+        self.code.is_transient()
+    }
+
+    /// What the model is allowed to see when we ask it to repair a failed call.
+    pub fn for_model(&self) -> String {
+        match &self.detail {
+            Some(d) => format!("{}: {d}", self.code.as_str()),
+            None => self.code.as_str().to_string(),
+        }
+    }
+}
+
+impl fmt::Display for QuarryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.code.as_str())?;
+        if !self.params.is_empty() {
+            let joined = self
+                .params
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            write!(f, " ({joined})")?;
+        }
+        if let Some(d) = &self.detail {
+            write!(f, ": {d}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for QuarryError {}
+
+impl From<ErrorCode> for QuarryError {
+    fn from(code: ErrorCode) -> Self {
+        Self::new(code)
+    }
+}
+
+impl From<serde_json::Error> for QuarryError {
+    fn from(e: serde_json::Error) -> Self {
+        QuarryError::new(ErrorCode::ValidationFailed).detail(e)
+    }
+}
+
+/// Shorthand: `err!(SqlWriteBlocked, statement = "DELETE")`.
+#[macro_export]
+macro_rules! err {
+    ($code:ident) => { $crate::QuarryError::new($crate::ErrorCode::$code) };
+    ($code:ident, $($k:ident = $v:expr),+ $(,)?) => {{
+        let e = $crate::QuarryError::new($crate::ErrorCode::$code);
+        $(let e = e.param(stringify!($k), $v);)+
+        e
+    }};
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn code_serialises_as_screaming_snake() {
+        assert_eq!(ErrorCode::SqlWriteBlocked.as_str(), "SQL_WRITE_BLOCKED");
+        assert_eq!(ErrorCode::ApprovalRequired.as_str(), "APPROVAL_REQUIRED");
+    }
+
+    #[test]
+    fn guardrail_errors_are_not_server_faults() {
+        // A blocked write is the user's or model's doing, never a 500.
+        assert_eq!(ErrorCode::SqlWriteBlocked.http_status(), 422);
+        assert_eq!(ErrorCode::SqlTableNotAllowed.http_status(), 403);
+        assert_eq!(ErrorCode::Internal.http_status(), 500);
+    }
+
+    #[test]
+    fn params_reach_the_frontend_not_a_sentence() {
+        let e = err!(SqlRowLimitExceeded, limit = 1000, got = 5000);
+        let json = serde_json::to_value(&e).unwrap();
+        assert_eq!(json["code"], "SQL_ROW_LIMIT_EXCEEDED");
+        assert_eq!(json["params"]["limit"], "1000");
+        // No human-readable sentence is serialised: the UI owns the wording.
+        assert!(json.get("message").is_none());
+    }
+
+    #[test]
+    fn transient_codes_are_the_retryable_ones() {
+        assert!(ErrorCode::ProviderRateLimited.is_transient());
+        assert!(!ErrorCode::SqlWriteBlocked.is_transient());
+    }
+}
