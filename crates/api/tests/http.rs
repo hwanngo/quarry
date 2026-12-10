@@ -1,0 +1,680 @@
+//! The API over real HTTP.
+//!
+//! The server is mounted on an ephemeral port, the model is the mock, and the
+//! data source is the committed sample CSVs through DuckDB. Needs a Postgres;
+//! skips without `QUARRY_TEST_DATABASE_URL`.
+//!
+//! What these tests are for is the boundary: who may call what, what crosses
+//! between tenants, and whether the SSE stream a browser receives is the shape
+//! the frontend is written against.
+
+use std::sync::Arc;
+
+use quarry_api::{AppState, ServerConfig, app};
+use quarry_core::Config;
+use quarry_llm::mock::{MockModelServer, MockReply};
+use serde_json::{Value, json};
+
+fn database_url() -> Option<String> {
+    std::env::var("QUARRY_TEST_DATABASE_URL")
+        .ok()
+        .filter(|u| !u.trim().is_empty())
+}
+
+macro_rules! skip_without_db {
+    () => {
+        match database_url() {
+            Some(u) => u,
+            None => {
+                eprintln!("skipped: QUARRY_TEST_DATABASE_URL is not set");
+                return;
+            }
+        }
+    };
+}
+
+/// A running server, plus the mock it talks to.
+struct Server {
+    base: String,
+    client: reqwest::Client,
+    mock: Arc<MockModelServer>,
+}
+
+async fn start(url: &str) -> Server {
+    // Surfaces the warnings the persistence task logs; a swallowed SQL error
+    // there is otherwise invisible in a test.
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter("warn")
+        .with_test_writer()
+        .try_init();
+    let mock = Arc::new(MockModelServer::start().await);
+    let yaml = serde_json::to_string(&json!({
+        "models": [
+            {"name": "fast", "protocol": "openai",
+             "base_url": mock.openai_base_url(), "model": "mock-fast"},
+            {"name": "smart", "protocol": "openai",
+             "base_url": mock.openai_base_url(), "model": "mock-smart"}
+        ],
+        "routing": {"default": "fast", "hard_questions": "smart"},
+        "cache": {"enabled": false}
+    }))
+    .unwrap();
+    let config = Arc::new(Config::from_yaml(&yaml).expect("config"));
+
+    let server_config = ServerConfig {
+        bind: "127.0.0.1:0".into(),
+        database_url: url.to_string(),
+        jwt_secret: "0123456789abcdef0123456789abcdef".into(),
+        token_ttl_hours: 1,
+        encryption_key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".into(),
+        allow_registration: true,
+    };
+    let state = AppState::new(server_config, config).await.expect("state");
+    migrate_once(&state.db).await;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        axum::serve(listener, app(state)).await.expect("serve");
+    });
+
+    Server {
+        base: format!("http://{addr}"),
+        client: reqwest::Client::new(),
+        mock,
+    }
+}
+
+impl Server {
+    async fn post(&self, path: &str, token: Option<&str>, body: Value) -> (u16, Value) {
+        let mut req = self.client.post(format!("{}{path}", self.base)).json(&body);
+        if let Some(t) = token {
+            req = req.bearer_auth(t);
+        }
+        let r = req.send().await.expect("request");
+        let status = r.status().as_u16();
+        (status, r.json().await.unwrap_or(Value::Null))
+    }
+
+    async fn get(&self, path: &str, token: Option<&str>) -> (u16, Value) {
+        let mut req = self.client.get(format!("{}{path}", self.base));
+        if let Some(t) = token {
+            req = req.bearer_auth(t);
+        }
+        let r = req.send().await.expect("request");
+        let status = r.status().as_u16();
+        (status, r.json().await.unwrap_or(Value::Null))
+    }
+
+    /// Register a user and return their token.
+    async fn register(&self, email: &str) -> String {
+        let (status, body) = self
+            .post(
+                "/api/auth/register",
+                None,
+                json!({"email": email, "password": "a-long-enough-password",
+                       "workspace_name": "Test"}),
+            )
+            .await;
+        assert_eq!(status, 200, "register failed: {body}");
+        body["token"].as_str().expect("token").to_string()
+    }
+
+    /// Ask a question and collect the SSE stream as (event name, data).
+    async fn ask(&self, token: &str, source_id: &str, question: &str) -> Vec<(String, Value)> {
+        use eventsource_stream::Eventsource;
+        use futures::StreamExt;
+
+        let r = self
+            .client
+            .post(format!("{}/api/ask", self.base))
+            .bearer_auth(token)
+            .json(&json!({"question": question, "source_id": source_id}))
+            .send()
+            .await
+            .expect("ask");
+        assert_eq!(r.status().as_u16(), 200, "ask answered {}", r.status());
+        assert!(
+            r.headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .starts_with("text/event-stream"),
+            "the response must be an SSE stream"
+        );
+
+        let mut events = Vec::new();
+        let mut stream = r.bytes_stream().eventsource();
+        while let Some(event) = stream.next().await {
+            let event = event.expect("sse event");
+            // Keep-alive comments carry no event name.
+            if event.event.is_empty() {
+                continue;
+            }
+            let finished = event.event == "finished";
+            events.push((
+                event.event,
+                serde_json::from_str(&event.data).unwrap_or(Value::Null),
+            ));
+            if finished {
+                break;
+            }
+        }
+        events
+    }
+
+    /// Add the sample CSVs as a source and return its id.
+    async fn add_source(&self, token: &str) -> String {
+        self.add_dataset(token, "retail", "retail").await
+    }
+
+    async fn add_dataset(&self, token: &str, name: &str, dataset: &str) -> String {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../evals/datasets")
+            .join(dataset)
+            .canonicalize()
+            .expect("dataset dir");
+        let (status, body) = self
+            .post(
+                "/api/sources",
+                Some(token),
+                json!({"name": name, "config": {"kind": "files", "root": dir}}),
+            )
+            .await;
+        assert_eq!(status, 200, "adding a source failed: {body}");
+        body["id"].as_str().expect("id").to_string()
+    }
+}
+
+/// Every test in this binary shares one database, so the migration runs once.
+/// Letting each test run it turns `CREATE TABLE` into a race.
+static MIGRATED: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+
+async fn migrate_once(pool: &sqlx::PgPool) {
+    MIGRATED
+        .get_or_init(|| async {
+            sqlx::migrate!("../../migrations")
+                .run(pool)
+                .await
+                .expect("migrate");
+        })
+        .await;
+}
+
+fn email(prefix: &str) -> String {
+    format!("{prefix}-{}@example.com", uuid::Uuid::now_v7())
+}
+
+#[tokio::test]
+async fn health_is_unauthenticated_and_reports_the_database() {
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    let (status, body) = s.get("/health", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(body["status"], "ok");
+    assert_eq!(body["database"], "ok");
+}
+
+#[tokio::test]
+async fn every_private_route_refuses_a_request_with_no_token() {
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    for path in [
+        "/api/me",
+        "/api/sources",
+        "/api/usage",
+        "/api/actions",
+        "/api/verified",
+    ] {
+        let (status, body) = s.get(path, None).await;
+        assert_eq!(status, 401, "{path} answered {status}");
+        assert_eq!(body["code"], "UNAUTHORIZED", "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_forged_token_is_refused() {
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    let forged = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4IiwidXMiOiJ5In0.aaaaaaaaaaaa";
+    let (status, _) = s.get("/api/me", Some(forged)).await;
+    assert_eq!(status, 401);
+}
+
+#[tokio::test]
+async fn the_first_user_becomes_an_admin_of_a_new_workspace() {
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    let token = s.register(&email("first")).await;
+    let (status, body) = s.get("/api/me", Some(&token)).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["role"], "admin");
+    assert_eq!(body["workspaces"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn registering_the_same_email_twice_is_a_conflict() {
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    let e = email("dup");
+    s.register(&e).await;
+    let (status, body) = s
+        .post(
+            "/api/auth/register",
+            None,
+            json!({"email": e, "password": "a-long-enough-password"}),
+        )
+        .await;
+    assert_eq!(status, 409);
+    assert_eq!(body["code"], "CONFLICT");
+}
+
+#[tokio::test]
+async fn a_wrong_password_and_an_unknown_user_are_indistinguishable() {
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    let e = email("real");
+    s.register(&e).await;
+
+    let (s1, b1) = s
+        .post(
+            "/api/auth/login",
+            None,
+            json!({"email": e, "password": "wrong-password-here"}),
+        )
+        .await;
+    let (s2, b2) = s
+        .post(
+            "/api/auth/login",
+            None,
+            json!({"email": "nobody@example.com", "password": "wrong-password-here"}),
+        )
+        .await;
+
+    assert_eq!(s1, 401);
+    assert_eq!(s2, 401);
+    // Identical bodies: otherwise this endpoint enumerates accounts.
+    assert_eq!(b1, b2);
+}
+
+#[tokio::test]
+async fn logging_in_returns_a_token_that_works() {
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    let e = email("login");
+    s.register(&e).await;
+    let (status, body) = s
+        .post(
+            "/api/auth/login",
+            None,
+            json!({"email": e, "password": "a-long-enough-password"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let token = body["token"].as_str().expect("token");
+    assert_eq!(s.get("/api/me", Some(token)).await.0, 200);
+}
+
+#[tokio::test]
+async fn a_short_password_is_refused_with_the_minimum_as_a_param() {
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    let (status, body) = s
+        .post(
+            "/api/auth/register",
+            None,
+            json!({"email": email("short"), "password": "short"}),
+        )
+        .await;
+    assert_eq!(status, 422);
+    assert_eq!(body["code"], "VALIDATION_FAILED");
+    // The frontend renders the sentence from the param, in either language.
+    assert_eq!(body["params"]["min_length"], "12");
+}
+
+#[tokio::test]
+async fn a_source_is_added_indexed_and_queryable() {
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    let token = s.register(&email("src")).await;
+    let source_id = s.add_source(&token).await;
+
+    let (status, body) = s.get("/api/sources", Some(&token)).await;
+    assert_eq!(status, 200);
+    assert_eq!(body[0]["kind"], "files");
+    assert_eq!(body[0]["status"], "ready");
+    assert_eq!(body[0]["table_count"], 3, "the schema was indexed on add");
+
+    let (status, schema) = s
+        .get(&format!("/api/sources/{source_id}/schema"), Some(&token))
+        .await;
+    assert_eq!(status, 200);
+    let names: Vec<&str> = schema
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"orders"), "{names:?}");
+}
+
+#[tokio::test]
+async fn a_credential_is_never_sent_back_out() {
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    let token = s.register(&email("secret")).await;
+    let source_id = s.add_source(&token).await;
+
+    let (_, detail) = s
+        .get(&format!("/api/sources/{source_id}"), Some(&token))
+        .await;
+    let text = detail.to_string();
+    // The files connector's secret is its path; for Postgres it would be a
+    // password. Neither the config nor the encrypted blob may come back.
+    assert!(!text.contains("config_encrypted"), "{text}");
+    assert!(!text.contains("\"config\""), "{text}");
+}
+
+#[tokio::test]
+async fn one_workspace_cannot_reach_anothers_source() {
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    let a = s.register(&email("a")).await;
+    let b = s.register(&email("b")).await;
+    let source_of_a = s.add_source(&a).await;
+
+    // A 404, not a 403: a 403 would confirm the id exists.
+    for path in [
+        format!("/api/sources/{source_of_a}"),
+        format!("/api/sources/{source_of_a}/schema"),
+    ] {
+        let (status, body) = s.get(&path, Some(&b)).await;
+        assert_eq!(status, 404, "{path} answered {status}");
+        assert_eq!(body["code"], "SOURCE_NOT_FOUND");
+    }
+
+    // And B's own source list is empty, rather than showing A's.
+    let (_, list) = s.get("/api/sources", Some(&b)).await;
+    assert_eq!(list.as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn asking_a_question_streams_events_in_the_order_the_frontend_expects() {
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    let token = s.register(&email("ask")).await;
+    let source_id = s.add_source(&token).await;
+
+    s.mock.script(
+        "how many orders",
+        MockReply::tool(
+            "run_sql",
+            json!({"sql": "SELECT count(*) AS n FROM orders"}),
+        ),
+    );
+    s.mock
+        .script("4267", MockReply::text("There are 4,267 orders."));
+
+    let events = s
+        .ask(&token, &source_id, "how many orders are there?")
+        .await;
+    let names: Vec<&str> = events.iter().map(|(n, _)| n.as_str()).collect();
+
+    assert_eq!(names.first(), Some(&"started"), "{names:?}");
+    assert_eq!(names.last(), Some(&"finished"), "{names:?}");
+    assert!(names.contains(&"routed"));
+    assert!(names.contains(&"tool_finished"));
+
+    // Every event carries the same `type` as its SSE name, which is what the
+    // frontend switches on.
+    for (name, data) in &events {
+        assert_eq!(data["type"], name.as_str(), "{name}: {data}");
+    }
+
+    let finished = &events.last().unwrap().1;
+    assert_eq!(finished["status"], "succeeded", "{finished}");
+    assert_eq!(finished["answer"], "There are 4,267 orders.");
+    assert_eq!(finished["sql_executed"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_run_is_readable_afterwards_with_its_steps_and_cost() {
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    let token = s.register(&email("run")).await;
+    let source_id = s.add_source(&token).await;
+
+    s.mock.script(
+        "revenue",
+        MockReply::tool(
+            "run_sql",
+            json!({"sql": "SELECT sum(total_vnd) AS revenue FROM orders"}),
+        ),
+    );
+    s.mock
+        .script("revenue", MockReply::text("4.7 billion VND."));
+
+    let events = s.ask(&token, &source_id, "total revenue").await;
+    let run_id = events[0].1["run_id"].as_str().expect("run id").to_string();
+
+    // The persistence task runs alongside the stream; give it a moment to
+    // drain, which is the same race a browser hitting "open run" would see.
+    for _ in 0..60 {
+        let (status, body) = s.get(&format!("/api/runs/{run_id}"), Some(&token)).await;
+        if status == 200 && body["status"] == "succeeded" {
+            assert_eq!(body["question"], "total revenue");
+            assert!(body["steps"].as_array().unwrap().len() >= 2, "{body}");
+            assert!(body["usage"]["tokens_in"].as_u64().unwrap() > 0);
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+    }
+    let (status, body) = s.get(&format!("/api/runs/{run_id}"), Some(&token)).await;
+    panic!("the run was never recorded as finished: {status} {body}");
+}
+
+#[tokio::test]
+async fn a_run_from_another_workspace_is_neither_readable_nor_cancellable() {
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    let a = s.register(&email("ra")).await;
+    let b = s.register(&email("rb")).await;
+    let source_id = s.add_source(&a).await;
+
+    s.mock.script_any(MockReply::text("ok"));
+    let events = s.ask(&a, &source_id, "anything").await;
+    let run_id = events[0].1["run_id"].as_str().unwrap().to_string();
+
+    let (status, _) = s.get(&format!("/api/runs/{run_id}"), Some(&b)).await;
+    assert_eq!(status, 404);
+
+    // A run id must not be enough to stop someone else's work.
+    let (status, _) = s
+        .post(&format!("/api/runs/{run_id}/cancel"), Some(&b), json!({}))
+        .await;
+    assert_eq!(status, 404);
+}
+
+#[tokio::test]
+async fn an_empty_question_is_refused_before_a_model_is_called() {
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    let token = s.register(&email("empty")).await;
+    let source_id = s.add_source(&token).await;
+
+    let (status, body) = s
+        .post(
+            "/api/ask",
+            Some(&token),
+            json!({"question": "   ", "source_id": source_id}),
+        )
+        .await;
+    assert_eq!(status, 422);
+    assert_eq!(body["params"]["field"], "question");
+}
+
+#[tokio::test]
+async fn a_verified_query_that_the_guardrails_would_refuse_is_not_stored() {
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    let token = s.register(&email("ver")).await;
+    let source_id = s.add_source(&token).await;
+
+    // A verified example is put in front of the model to imitate. Storing one
+    // that cannot run teaches it to write SQL that cannot run.
+    let (status, body) = s
+        .post(
+            "/api/verified",
+            Some(&token),
+            json!({"source_id": source_id, "question": "wipe it", "sql": "DELETE FROM orders"}),
+        )
+        .await;
+    assert_eq!(status, 422, "{body}");
+    assert_eq!(body["code"], "SQL_WRITE_BLOCKED");
+
+    let (status, _) = s
+        .post(
+            "/api/verified",
+            Some(&token),
+            json!({"source_id": source_id, "question": "how many orders",
+                   "sql": "SELECT count(*) FROM orders"}),
+        )
+        .await;
+    assert_eq!(status, 200);
+    let (_, list) = s.get("/api/verified", Some(&token)).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn marking_a_column_sensitive_masks_it_on_the_next_question() {
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    let token = s.register(&email("mask")).await;
+    let source_id = s.add_source(&token).await;
+
+    let (status, _) = s
+        .post(
+            &format!("/api/sources/{source_id}/schema/customers/email"),
+            Some(&token),
+            json!({"sensitive": true, "description": "Customer email"}),
+        )
+        .await;
+    assert_eq!(status, 200);
+
+    s.mock.script(
+        "email",
+        MockReply::tool(
+            "run_sql",
+            json!({"sql": "SELECT email FROM customers WHERE email <> '' LIMIT 3"}),
+        ),
+    );
+    s.mock.script_any(MockReply::text("Masked."));
+
+    let events = s
+        .ask(&token, &source_id, "show me some email addresses")
+        .await;
+    let result = events
+        .iter()
+        .find_map(|(n, d)| (n == "tool_finished").then(|| d["result"].clone()))
+        .expect("a result");
+
+    // The connector is cached per source, so without invalidating that cache
+    // the masking would only start after a restart — and the user would
+    // believe the values were masked while they were not.
+    assert_eq!(result["columns"][0]["masked"], true, "{result}");
+    for row in result["rows"].as_array().unwrap() {
+        assert!(row[0].as_str().unwrap().contains("***"), "{row}");
+    }
+}
+
+#[tokio::test]
+async fn usage_reports_zero_rather_than_failing_on_a_fresh_workspace() {
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    let token = s.register(&email("usage")).await;
+    let (status, body) = s.get("/api/usage", Some(&token)).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["totals"]["runs"], 0);
+    assert_eq!(body["totals"]["cost_usd"], 0.0);
+    assert_eq!(body["latency"]["p50_ms"], 0);
+}
+
+#[tokio::test]
+async fn a_viewer_may_ask_but_not_add_a_source() {
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    let admin = s.register(&email("adm")).await;
+    let source_id = s.add_source(&admin).await;
+
+    let pool = sqlx::PgPool::connect(&url).await.expect("connect");
+    let me: Value = s.get("/api/me", Some(&admin)).await.1;
+    let user_id: uuid::Uuid = me["user"]["id"].as_str().unwrap().parse().unwrap();
+    sqlx::query("UPDATE memberships SET role = 'viewer' WHERE user_id = $1")
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .expect("demote");
+
+    // The middleware reads the stored role, so a demotion takes effect on the
+    // next request rather than at token expiry.
+    let (status, body) = s.get("/api/me", Some(&admin)).await;
+    assert_eq!(status, 200);
+    assert_eq!(body["role"], "viewer");
+
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../evals/datasets/clinic")
+        .canonicalize()
+        .unwrap();
+    let (status, body) = s
+        .post(
+            "/api/sources",
+            Some(&admin),
+            json!({"name": "clinic", "config": {"kind": "files", "root": dir}}),
+        )
+        .await;
+    assert_eq!(status, 403);
+    assert_eq!(body["params"]["required_role"], "analyst");
+
+    // But asking a question is still allowed.
+    s.mock.script_any(MockReply::text("ok"));
+    let events = s.ask(&admin, &source_id, "anything").await;
+    assert_eq!(events.last().unwrap().0, "finished");
+}
+
+#[tokio::test]
+async fn an_unparseable_body_is_a_client_error_rather_than_a_500() {
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    let r = s
+        .client
+        .post(format!("{}/api/auth/login", s.base))
+        .header("content-type", "application/json")
+        .body("{not json")
+        .send()
+        .await
+        .expect("request");
+    assert!(r.status().is_client_error(), "answered {}", r.status());
+}
+
+#[tokio::test]
+async fn a_revoked_membership_invalidates_a_live_token() {
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    let token = s.register(&email("revoked")).await;
+    let me: Value = s.get("/api/me", Some(&token)).await.1;
+    let user_id: uuid::Uuid = me["user"]["id"].as_str().unwrap().parse().unwrap();
+
+    let pool = sqlx::PgPool::connect(&url).await.expect("connect");
+    sqlx::query("DELETE FROM memberships WHERE user_id = $1")
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .expect("revoke");
+
+    // The token is still cryptographically valid and unexpired, so without
+    // the membership check it would keep working until it expired.
+    let (status, body) = s.get("/api/me", Some(&token)).await;
+    assert_eq!(status, 401, "{body}");
+}

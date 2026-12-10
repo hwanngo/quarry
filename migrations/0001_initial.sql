@@ -105,6 +105,10 @@ CREATE INDEX schema_entries_embedding_idx
 CREATE TABLE conversations (
     id            uuid PRIMARY KEY,
     workspace_id  uuid        NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    -- A conversation is about one source. Switching source starts a new
+    -- thread, because the schema in the prompt would otherwise change
+    -- underneath the history.
+    source_id     uuid        NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
     user_id       uuid        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     title         text        NOT NULL DEFAULT '',
     locale        text        NOT NULL DEFAULT 'en-US',
@@ -125,37 +129,47 @@ CREATE TABLE agent_runs (
     id               uuid PRIMARY KEY,
     workspace_id     uuid       NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     conversation_id  uuid       NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    source_id        uuid       NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
     user_id          uuid       NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     question         text       NOT NULL,
     locale           text       NOT NULL DEFAULT 'en-US',
-    model            text       NOT NULL,
+    -- Empty until the router has chosen, which happens after the row exists:
+    -- the row is written before the first event so a client that reconnects
+    -- always finds something.
+    model            text       NOT NULL DEFAULT '',
     routing_reason   text       NOT NULL DEFAULT 'default',
     status           run_status NOT NULL DEFAULT 'running',
     -- Stable error code plus params, so the frontend localises the message.
     error_code       text,
     error_params     jsonb,
+    -- Technical text for the trace and for handing a driver message back to
+    -- the model. Never shown to the user as the error.
+    error_detail     text,
     answer           text,
+    -- The statements actually run, in order. Shown under the answer so the
+    -- user can check the reasoning rather than trust it.
+    sql_executed     text[]     NOT NULL DEFAULT '{}',
     steps            integer    NOT NULL DEFAULT 0,
     tokens_in        bigint     NOT NULL DEFAULT 0,
     tokens_out       bigint     NOT NULL DEFAULT 0,
-    cached_tokens_in bigint     NOT NULL DEFAULT 0,
+    tokens_cached    bigint     NOT NULL DEFAULT 0,
     cost_usd         numeric(12, 6) NOT NULL DEFAULT 0,
     latency_ms       bigint     NOT NULL DEFAULT 0,
-    started_at       timestamptz NOT NULL DEFAULT now(),
+    created_at       timestamptz NOT NULL DEFAULT now(),
     finished_at      timestamptz
 );
 
-CREATE INDEX agent_runs_conversation_idx ON agent_runs (conversation_id, started_at);
+CREATE INDEX agent_runs_conversation_idx ON agent_runs (conversation_id, created_at);
 -- The cost/latency dashboard filters by workspace and day.
-CREATE INDEX agent_runs_workspace_time_idx ON agent_runs (workspace_id, started_at DESC);
+CREATE INDEX agent_runs_workspace_time_idx ON agent_runs (workspace_id, created_at DESC);
 
 CREATE TYPE step_kind AS ENUM (
-    'retrieval', 'model_call', 'tool_call', 'approval_wait', 'answer', 'error'
+    'retrieval', 'routing', 'model_call', 'tool_call', 'tool_error',
+    'approval_wait', 'answer', 'error'
 );
 
 CREATE TABLE agent_steps (
     id           uuid PRIMARY KEY,
-    workspace_id uuid      NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     run_id       uuid      NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
     seq          integer   NOT NULL,
     kind         step_kind NOT NULL,
@@ -191,8 +205,11 @@ CREATE TABLE pending_actions (
     status        action_status NOT NULL DEFAULT 'pending',
     decided_by    uuid REFERENCES users(id) ON DELETE SET NULL,
     decided_at    timestamptz,
-    decision_note text,
-    result        jsonb,
+    -- Why it failed, if it did. An approved-but-not-executed action must be
+    -- distinguishable from an executed one, or an operator reading this table
+    -- would believe a write happened.
+    error_code    text,
+    result        text,
     created_at    timestamptz   NOT NULL DEFAULT now(),
     expires_at    timestamptz   NOT NULL DEFAULT now() + interval '24 hours'
 );
@@ -201,7 +218,7 @@ CREATE INDEX pending_actions_pending_idx
     ON pending_actions (workspace_id, status) WHERE status = 'pending';
 CREATE INDEX pending_actions_run_idx ON pending_actions (run_id);
 
-CREATE TYPE verdict AS ENUM ('correct', 'incorrect', 'unclear');
+CREATE TYPE verdict AS ENUM ('good', 'bad');
 
 CREATE TABLE feedback (
     id           uuid PRIMARY KEY,
@@ -210,6 +227,10 @@ CREATE TABLE feedback (
     user_id      uuid    NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     verdict      verdict NOT NULL,
     comment      text,
+    -- The SQL the user says it should have been. This is the most valuable
+    -- feedback there is, so it gets a column rather than being buried in the
+    -- comment.
+    corrected_sql text,
     created_at   timestamptz NOT NULL DEFAULT now(),
     UNIQUE (run_id, user_id)
 );
@@ -252,13 +273,20 @@ CREATE TABLE llm_cache (
 
 CREATE INDEX llm_cache_expiry_idx ON llm_cache (expires_at);
 
--- Per-workspace daily question counter, for the public demo's cap. A table
--- rather than an in-memory counter so the cap survives a restart and is
--- shared across replicas.
+-- Daily rollup per workspace and model. A table rather than an in-memory
+-- counter, so the demo's cap survives a restart and is shared across
+-- replicas, and so the cost page is one cheap query rather than a scan of
+-- every run.
+--
+-- Broken down by model because that is the decision it informs: whether the
+-- cheap model is handling enough of the traffic.
 CREATE TABLE daily_usage (
     workspace_id uuid   NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     day          date   NOT NULL,
-    questions    integer NOT NULL DEFAULT 0,
+    model        text   NOT NULL DEFAULT '',
+    runs         integer NOT NULL DEFAULT 0,
+    tokens_in    bigint  NOT NULL DEFAULT 0,
+    tokens_out   bigint  NOT NULL DEFAULT 0,
     cost_usd     numeric(12, 6) NOT NULL DEFAULT 0,
-    PRIMARY KEY (workspace_id, day)
+    PRIMARY KEY (workspace_id, day, model)
 );

@@ -1,7 +1,26 @@
 [package]
 name = "quarry-mcp"
+description = "MCP server exposing Quarry's tools and guardrails over stdio"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
 
 [dependencies]
+quarry-core.workspace = true
+quarry-sandbox.workspace = true
+quarry-connectors.workspace = true
+quarry-agent.workspace = true
+tokio = { workspace = true }
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true }

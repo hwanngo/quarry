@@ -29,7 +29,7 @@ async-stream = "0.3"
 futures = "0.3"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["macros", "multipart"] }
-axum-extra = { version = "0.11", features = ["typed-header"] }
+axum-extra = { version = "0.12", features = ["typed-header"] }
 tower = { version = "0.5", features = ["util", "timeout", "limit"] }
 tower-http = { version = "0.7", features = ["trace", "cors", "compression-gzip", "fs", "limit", "timeout"] }
 http = "1"
@@ -38,7 +38,7 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "str
 eventsource-stream = "0.2"
 
 # --- data ---
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring", "postgres", "uuid", "chrono", "json", "rust_decimal", "migrate"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring", "postgres", "uuid", "chrono", "json", "rust_decimal", "migrate", "macros"] }
 pgvector = { version = "0.4", default-features = false, features = ["sqlx"] }
 rust_decimal = { version = "1", features = ["serde-with-float"] }
 
@@ -76,7 +76,7 @@ hex = "0.4"
 rand = "0.10"
 aes-gcm = "0.11"
 argon2 = "0.6"
-jsonwebtoken = "12"
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
 governor = "0.10"
 once_cell = "1"
 parking_lot = "0.13"

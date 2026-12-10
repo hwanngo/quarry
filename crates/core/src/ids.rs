@@ -105,3 +105,68 @@ mod tests {
         assert_eq!(serde_json::from_str::<SourceId>(&json).unwrap(), id);
     }
 }
+
+/// What a member may do in a workspace.
+///
+/// Three levels, because two is not enough: asking questions is safe, pointing
+/// Quarry at a new database is not, and inviting people is different again.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum MemberRole {
+    /// Manage members, sources and verified queries.
+    Admin,
+    /// Add and sync sources, annotate the schema, approve actions.
+    Analyst,
+    /// Ask questions and read runs. Changes nothing.
+    Viewer,
+}
+
+impl MemberRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Admin => "admin",
+            Self::Analyst => "analyst",
+            Self::Viewer => "viewer",
+        }
+    }
+
+    /// Parse the value as stored in Postgres' `member_role` enum.
+    ///
+    /// An unknown value is `None` rather than a default: silently treating an
+    /// unrecognised role as `viewer` would be a quiet downgrade, and as
+    /// `admin` a quiet escalation.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "admin" => Some(Self::Admin),
+            "analyst" => Some(Self::Analyst),
+            "viewer" => Some(Self::Viewer),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod role_tests {
+    use super::*;
+
+    #[test]
+    fn the_role_spelling_matches_the_postgres_enum() {
+        // A mismatch here is a login that fails for one role only, which is
+        // the kind of bug that reaches production.
+        for r in [MemberRole::Admin, MemberRole::Analyst, MemberRole::Viewer] {
+            assert_eq!(MemberRole::parse(r.as_str()), Some(r));
+            assert_eq!(serde_json::to_value(r).unwrap(), r.as_str());
+        }
+        assert_eq!(MemberRole::parse("owner"), None);
+    }
+}

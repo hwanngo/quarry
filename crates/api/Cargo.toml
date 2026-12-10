@@ -1,7 +1,51 @@
 [package]
 name = "quarry-api"
+description = "HTTP API: auth, workspaces, sources, runs over SSE, approvals"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
 
 [dependencies]
+quarry-core.workspace = true
+quarry-llm.workspace = true
+quarry-sandbox.workspace = true
+quarry-connectors.workspace = true
+quarry-retrieval.workspace = true
+quarry-agent.workspace = true
+axum = { workspace = true, features = ["macros"] }
+tower.workspace = true
+tower-http.workspace = true
+tokio = { workspace = true }
+tokio-stream.workspace = true
+tokio-util.workspace = true
+async-stream.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+argon2.workspace = true
+jsonwebtoken.workspace = true
+aes-gcm.workspace = true
+base64.workspace = true
+rand.workspace = true
+schemars.workspace = true
+axum-extra.workspace = true
+http.workspace = true
+mime_guess.workspace = true
+
+[dev-dependencies]
+quarry-llm = { workspace = true, features = ["mock"] }
+tokio = { workspace = true }
+reqwest = { workspace = true }
+eventsource-stream.workspace = true
+tracing-subscriber.workspace = true

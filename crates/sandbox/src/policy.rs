@@ -122,6 +122,11 @@ impl SqlPolicy {
         self
     }
 
+    pub fn with_timeout_ms(mut self, timeout_ms: u64) -> Self {
+        self.timeout_ms = timeout_ms;
+        self
+    }
+
     pub fn with_row_limit(mut self, limit: usize) -> Self {
         self.row_limit = limit;
         self

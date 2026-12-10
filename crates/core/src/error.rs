@@ -88,7 +88,9 @@ impl ErrorCode {
             | WriteTargetNotAllowed
             | WriteNotSupported => 403,
             NotFound | SourceNotFound | FileNotFound | ToolNotFound | NoSchemaIndexed => 404,
-            Conflict | ApprovalRejected | ApprovalExpired => 409,
+            Conflict | ApprovalRejected | ApprovalExpired | ApprovalRequired | RunCancelled => {
+                409
+            }
             ValidationFailed
             | ToolInputInvalid
             | SqlParseFailed
@@ -99,8 +101,18 @@ impl ErrorCode {
             | ConfigInvalid
             | ModelNotConfigured
             | MissingApiKey
-            | WriteTooLarge => 422,
+            | WriteTooLarge
+            // The query was wrong, not the server. Classifying this as a 500
+            // would also hide the driver's message, which is the one thing
+            // that lets the caller or the agent fix it.
+            | QueryFailed
+            | SqlRowLimitExceeded => 422,
             RateLimited | ProviderRateLimited => 429,
+            // The prompt did not fit. A payload problem, not a fault.
+            ContextWindowExceeded => 413,
+            // We are the client of the model; a bad reply from it is a
+            // gateway error, not ours.
+            ProviderBadResponse => 502,
             SqlTimeout | WallClockExceeded => 504,
             ProviderUnavailable | SourceUnreachable | SourceAuthFailed => 502,
             _ => 500,
@@ -252,6 +264,31 @@ mod tests {
     fn code_serialises_as_screaming_snake() {
         assert_eq!(ErrorCode::SqlWriteBlocked.as_str(), "SQL_WRITE_BLOCKED");
         assert_eq!(ErrorCode::ApprovalRequired.as_str(), "APPROVAL_REQUIRED");
+    }
+
+    #[test]
+    fn nothing_the_caller_did_wrong_is_reported_as_our_fault() {
+        // A 500 is logged as a fault and has its detail withheld, so a code
+        // that lands there by accident both misleads and hides the one
+        // message that would have helped.
+        for code in [
+            ErrorCode::QueryFailed,
+            ErrorCode::SqlRowLimitExceeded,
+            ErrorCode::ContextWindowExceeded,
+            ErrorCode::ProviderBadResponse,
+            ErrorCode::ApprovalRequired,
+            ErrorCode::RunCancelled,
+            ErrorCode::NoSchemaIndexed,
+            ErrorCode::WriteTargetNotAllowed,
+            ErrorCode::WriteNotSupported,
+            ErrorCode::WriteTooLarge,
+        ] {
+            assert!(
+                code.http_status() < 500 || code.http_status() == 502,
+                "{code:?} answers {}",
+                code.http_status()
+            );
+        }
     }
 
     #[test]
