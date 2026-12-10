@@ -807,3 +807,59 @@ async fn a_deployment_with_no_hooks_pays_nothing_for_the_feature() {
     assert!(outcome.status.is_answer(), "{:?}", outcome.error_code);
     assert_eq!(outcome.error_code, None);
 }
+
+#[tokio::test]
+async fn a_failed_run_reports_what_it_spent_not_zero() {
+    // Found in an evaluation run: five cases reported 0 steps, 0 tokens and
+    // $0.00 after spending 60 to 145 seconds and executing SQL. The failure
+    // path built its outcome from defaults, so every failed run told the
+    // usage dashboard it had cost nothing.
+    let mock = MockModelServer::start().await;
+    // A tool call, so a step completes and tokens are counted, then nothing,
+    // which fails the run.
+    mock.script("how many orders", sql("SELECT count(*) AS n FROM orders"));
+    mock.script("4267", MockReply::text(""));
+    let (agent, _) = agent(&mock, AgentConfig::default()).await;
+
+    let (_, outcome) = run(&agent, request("How many orders are there?").await).await;
+
+    assert_eq!(outcome.error_code, Some(ErrorCode::ModelSaidNothing));
+    assert!(outcome.steps > 0, "it took a step: {}", outcome.steps);
+    assert!(
+        outcome.usage.tokens_in > 0 && outcome.usage.tokens_out > 0,
+        "it called the model twice: {:?}",
+        outcome.usage
+    );
+    assert!(
+        !outcome.model.is_empty(),
+        "the model that was called is named"
+    );
+    assert!(
+        !outcome.sql_executed.is_empty(),
+        "and the SQL it ran is still reported"
+    );
+}
+
+#[tokio::test]
+async fn a_run_cut_off_by_the_wall_clock_still_reports_what_it_spent() {
+    // The harder half of the same bug. An error returned from the loop could
+    // carry its own totals out; a timeout drops that future entirely, so
+    // only shared state can report them.
+    let mock = MockModelServer::start().await;
+    mock.script("how many orders", sql("SELECT count(*) AS n FROM orders"));
+    mock.script_always(MockReply::text("").delay_ms(5_000));
+    let config = AgentConfig {
+        wall_clock: Duration::from_millis(900),
+        ..AgentConfig::default()
+    };
+    let (agent, _) = agent(&mock, config).await;
+
+    let (_, outcome) = run(&agent, request("How many orders are there?").await).await;
+
+    assert_eq!(outcome.error_code, Some(ErrorCode::WallClockExceeded));
+    assert!(
+        outcome.usage.tokens_in > 0,
+        "the first call's tokens survive the timeout: {:?}",
+        outcome.usage
+    );
+}

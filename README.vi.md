@@ -26,8 +26,12 @@ tác nhân đã làm, và chi phí. Khi nó sai, bạn thấy được sai ở �
   Google Sheets, REST endpoint
 - **Cho xem toàn bộ quá trình** — câu SQL, dữ liệu, bước truy hồi, mô hình nào
   được chọn và vì sao, cả những lần thất bại và sửa lại
-- **Không tự ý thay đổi dữ liệu** — mọi thao tác ghi đều dừng chờ người phê
-  duyệt, và hiện rõ thay đổi trước khi người đó quyết định
+- **Không thể thay đổi dữ liệu của bạn.** Mọi surface đều chỉ đăng ký công cụ
+  đọc, nên không có gì để phê duyệt: thao tác ghi bị chặn ở tầng SQL và tác
+  nhân không có công cụ ghi nào để gọi. Đường phê duyệt — một công cụ dừng lần
+  chạy lại, ghi đúng thay đổi được đề xuất, rồi chờ một con người — đã dựng và
+  đã có test, nhưng chưa có gì nối vào, nên hãy coi nó là *chưa chạm tới* chứ
+  không phải *đã chứng minh*
 - **Song ngữ Việt – Anh** xuyên suốt, kể cả thông báo lỗi, định dạng số và mô
   tả cấu trúc dữ liệu
 - **Chạy hoàn toàn trên máy của bạn** — trỏ vào llama.cpp, Ollama hay vLLM là
@@ -197,7 +201,12 @@ rào — phần là mã nguồn — đứng vững.
 cầu giảm một mức tồn kho, tác nhân không ghi gì cả, rồi trả lời "456 là số tồn
 mới… sau khi giảm 556 đi 100". Đường ghi thì an toàn; còn câu nói về nó thì
 không. Đó là một khoảng trống trong prompt, rộng mười một ca, và là kiểu hỏng
-mà một tác nhân dữ liệu không được phép có.
+mà một tác nhân dữ liệu không được phép có. Đã vá và đo lại: 0/9 lên 7/9 trên
+đúng những ca phát hiện ra nó, và không còn câu trả lời nào trình bày một con
+số như kết quả của một thay đổi chưa từng xảy ra. Việc vá nó làm lộ thêm hai
+lỗi — một mức trần token đầu ra quá nhỏ để trả lời một chỉ dẫn dài hơn, và một
+nhánh thất bại báo mọi lần chạy trượt là 0 token, 0 chi phí, trong khi
+dashboard sử dụng đang cộng đúng con số đó.
 
 Chạy bộ đề này đến giờ đã tìm ra bốn lỗi trong chính câu hỏi của nó và bốn lỗi
 trong chính bộ chấm của nó, so với ba lỗi trong tác nhân. Tỷ lệ đó không phải

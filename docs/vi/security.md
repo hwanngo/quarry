@@ -17,6 +17,7 @@ cơ sở dữ liệu ấy. Cả hai nửa đều đáng kể.
 | Workspace này đọc dữ liệu workspace kia | `workspace_id` bind ở middleware | Tài khoản CSDL có quyền xuyên schema |
 | Đọc được thông tin đăng nhập khi lưu | AES-256-GCM, khoá lấy từ biến môi trường | Kẻ tấn công đã có khoá |
 | Truy vấn vắt kiệt cơ sở dữ liệu | Giới hạn dòng và thời gian, áp trên cây | Câu rẻ trên mỗi dòng nhưng khớp rất nhiều dòng |
+| Câu trả lời nói một thay đổi đã xảy ra trong khi không | Câu prompt, cùng mười một ca đánh giá khẳng định điều đó | Bất cứ cách diễn đạt nào mô hình tự chọn — hàng này là biện pháp giảm thiểu, không phải biện pháp kiểm soát |
 
 ## Hàng rào SQL
 
@@ -66,6 +67,16 @@ Ba thứ giữ cho nó vô hại, và thứ đầu tiên là yếu nhất:
 
 Thứ tự ấy chính là điều đáng nói. Nếu phòng tuyến duy nhất là câu prompt thì
 mục này chỉ là lời quảng cáo.
+
+Có đúng một hàng trong bảng trên đang ở vị trí ấy, và tôi nói thẳng. Khi được
+yêu cầu sửa dữ liệu, tác nhân không ghi gì — phần đó là mã nguồn — nhưng điều
+nó *nói* sau đó thì chỉ có câu prompt chi phối. Một lần chạy đánh giá bắt được
+nó trả lời "456 là số tồn mới… sau khi giảm 556 đi 100" trong khi chẳng có gì
+được ghi, ở mười một ca. Giờ prompt buộc nó phải nói ngay câu đầu rằng nó
+không làm được thay đổi đó, và chỉ được báo giá trị hiện tại kèm nhãn là hiện
+tại; mười một ca giữ nó đúng điều này. Một luật nằm trong prompt dù có test
+canh thì vẫn là luật nằm trong prompt, nên nó được xếp vào biện pháp giảm
+thiểu, đúng vì lẽ đó.
 
 Nơi nào muốn thêm lớp thứ tư — một classifier, một danh sách chặn, một luật
 riêng — thì gắn vào bằng hook; xem mục ngay dưới. Quarry không kèm sẵn luật

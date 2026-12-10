@@ -17,6 +17,7 @@ Both halves matter.
 | One workspace reads another's data | `workspace_id` bound in middleware | A database user with cross-schema rights |
 | Credentials readable at rest | AES-256-GCM, key from the environment | An attacker who already has the key |
 | A query exhausts the database | Row cap and statement timeout in the AST | A query that is cheap per row and matches many |
+| The answer says a change happened that did not | The prompt, and eleven evaluation cases that assert it | Anything the model decides to phrase its own way — this one is a mitigation, not a control |
 
 ## SQL guardrails
 
@@ -64,6 +65,16 @@ Three things keep it harmless, and the first is the weakest:
 
 The ordering is the point. If the only defence were the prompt, this section
 would be marketing.
+
+One row of that table is honestly in that position. Asked to change data, the
+agent writes nothing — that part is code — but what it then *says* is only
+governed by the prompt. An evaluation run caught it answering "456 is the new
+on-hand quantity … after reducing the current 556 by 100" when nothing had
+been written, in eleven cases. The prompt now has to say that it cannot make
+the change in its first sentence, and may report the current value only
+labelled as current; eleven cases hold it to that. A prompt rule with a test
+behind it is still a prompt rule, and it is listed as a mitigation for that
+reason.
 
 A deployment that wants a fourth layer — a classifier, a blocklist, a rule of
 its own — adds one as a hook; see the next section. Quarry ships none,

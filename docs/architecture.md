@@ -94,6 +94,8 @@ sides before matching, so it does not.
   │    ├─ it answered                      → done
   │    ├─ it called a read tool            → run it through the sandbox, feed back
   │    ├─ it called a write tool           → stop, record a pending action, done
+  │                                          (built and tested; no surface
+  │                                           registers a write tool yet)
   │    └─ the tool failed                  → feed the error back, let it repair
   └────┘
   bounded by: max steps · token budget · wall clock · repeated-failure count

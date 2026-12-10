@@ -54,6 +54,10 @@ pub enum MockReply {
     },
     /// Return an HTTP error, to exercise retry and classification.
     Error { status: u16, body: String },
+    /// Accept the request, then take this long before answering. For the
+    /// bounds: a provider that is slow rather than broken, which is the case
+    /// a connect timeout does not cover.
+    Slow { after_ms: u64, then: Box<MockReply> },
 }
 
 impl MockReply {
@@ -71,6 +75,14 @@ impl MockReply {
             arguments,
             tokens_in: 30,
             tokens_out: 12,
+        }
+    }
+
+    /// Answer this reply, but only after `ms`.
+    pub fn delay_ms(self, ms: u64) -> Self {
+        Self::Slow {
+            after_ms: ms,
+            then: Box::new(self),
         }
     }
 }
@@ -253,6 +265,22 @@ fn take_reply(inner: &Arc<Mutex<Inner>>, body: &Value) -> Option<MockReply> {
     Some(g.script[idx].reply.clone())
 }
 
+/// Wait out a `Slow` reply and hand back what it wraps.
+///
+/// Done once, at each handler's entry, so every path below sees a plain
+/// reply — including the error and streaming paths, where a slow error and a
+/// slow stream are both things a real provider does.
+async fn settle(reply: MockReply) -> MockReply {
+    match reply {
+        MockReply::Slow { after_ms, then } => {
+            tokio::time::sleep(std::time::Duration::from_millis(after_ms)).await;
+            // One level only: nesting delays would be a test writing a test.
+            *then
+        }
+        other => other,
+    }
+}
+
 fn unscripted(body: &Value) -> Response {
     (
         StatusCode::NOT_FOUND,
@@ -279,6 +307,7 @@ async fn openai_chat(
     let Some(reply) = take_reply(&inner, &body) else {
         return unscripted(&body);
     };
+    let reply = settle(reply).await;
     if let MockReply::Error { status, body: b } = reply {
         return (
             StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
@@ -320,6 +349,8 @@ fn openai_whole(reply: MockReply) -> Value {
             "usage": {"prompt_tokens": tokens_in, "completion_tokens": tokens_out}
         }),
         MockReply::Error { .. } => unreachable!("handled before"),
+        // `settle` unwraps this at the handler's entry.
+        MockReply::Slow { .. } => unreachable!("settled before"),
     }
 }
 
@@ -371,6 +402,8 @@ fn openai_stream(reply: MockReply) -> Response {
             v
         }
         MockReply::Error { .. } => unreachable!("handled before"),
+        // `settle` unwraps this at the handler's entry.
+        MockReply::Slow { .. } => unreachable!("settled before"),
     };
     sse_of(
         frames
@@ -390,6 +423,7 @@ async fn anthropic_messages(
     let Some(reply) = take_reply(&inner, &body) else {
         return unscripted(&body);
     };
+    let reply = settle(reply).await;
     if let MockReply::Error { status, body: b } = reply {
         return (
             StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
@@ -428,6 +462,8 @@ fn anthropic_whole(reply: MockReply) -> Value {
             "usage": {"input_tokens": tokens_in, "output_tokens": tokens_out}
         }),
         MockReply::Error { .. } => unreachable!("handled before"),
+        // `settle` unwraps this at the handler's entry.
+        MockReply::Slow { .. } => unreachable!("settled before"),
     }
 }
 
@@ -445,6 +481,8 @@ fn anthropic_stream(reply: MockReply) -> Response {
             ..
         } => (*tokens_in, *tokens_out),
         MockReply::Error { .. } => unreachable!("handled before"),
+        // `settle` unwraps this at the handler's entry.
+        MockReply::Slow { .. } => unreachable!("settled before"),
     };
     frames.push((
         Some("message_start"),
@@ -507,6 +545,8 @@ fn anthropic_stream(reply: MockReply) -> Response {
             ));
         }
         MockReply::Error { .. } => unreachable!("handled before"),
+        // `settle` unwraps this at the handler's entry.
+        MockReply::Slow { .. } => unreachable!("settled before"),
     }
     frames.push((
         Some("message_stop"),

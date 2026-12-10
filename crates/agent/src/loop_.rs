@@ -26,7 +26,7 @@ use quarry_core::{
 };
 use quarry_llm::{Gateway, Router};
 use quarry_retrieval::VerifiedExample;
-use tokio::sync::mpsc;
+use tokio::sync::{Mutex, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use crate::event::{AgentEvent, RunOutcome, RunStatus};
@@ -102,6 +102,28 @@ pub struct RunRequest {
     pub pinned_model: Option<String>,
 }
 
+/// What a run has spent so far, readable from outside `run_inner`.
+///
+/// This exists because the two ways a run can fail lose different things. An
+/// error returned from `run_inner` could in principle carry its own totals
+/// out with it; a wall-clock timeout drops that future entirely, locals and
+/// all, so there is nothing left to carry. Shared state is the only thing
+/// both paths can report from.
+///
+/// It matters because the alternative is what this code used to do: report a
+/// failed run as zero steps, zero tokens and zero cost. Those runs had spent
+/// 60 to 145 seconds and executed SQL. The usage dashboard then repeats the
+/// zero, and every total built on it understates real spend — the same shape
+/// as the `unwrap_or(0.0)` that once made every cost in the product read
+/// $0.00.
+#[derive(Debug, Default, Clone)]
+struct Spent {
+    steps: u32,
+    usage: Usage,
+    cost_usd: f64,
+    model: String,
+}
+
 #[allow(missing_debug_implementations)]
 pub struct Agent {
     gateway: Arc<Gateway>,
@@ -150,9 +172,10 @@ impl Agent {
         // The HTTP client's own timeout is deliberately long, because a cold
         // model legitimately takes minutes to load its weights. That is the
         // provider's budget, not the run's.
+        let spent = Arc::new(Mutex::new(Spent::default()));
         let bounded = tokio::time::timeout(
             self.config.wall_clock,
-            self.run_inner(&req, &events, &cancel, started),
+            self.run_inner(&req, &events, &cancel, started, &spent),
         );
 
         let result = match bounded.await {
@@ -170,6 +193,8 @@ impl Agent {
                 outcome
             }
             Err(e) => {
+                // What it spent before it failed, not zero. See `Spent`.
+                let spent = spent.lock().await.clone();
                 let outcome = RunOutcome {
                     run_id: req.run_id,
                     status: if e.code == ErrorCode::RunCancelled {
@@ -179,11 +204,11 @@ impl Agent {
                     },
                     answer: String::new(),
                     sql_executed: self.sql_ctx.executed_sql().await,
-                    steps: 0,
-                    usage: Usage::default(),
-                    cost_usd: 0.0,
+                    steps: spent.steps,
+                    usage: spent.usage,
+                    cost_usd: spent.cost_usd,
                     latency_ms: started.elapsed().as_millis() as u64,
-                    model: String::new(),
+                    model: spent.model,
                     error_code: Some(e.code),
                     error_params: e.params.clone(),
                     error_detail: e.detail.clone(),
@@ -200,6 +225,7 @@ impl Agent {
         events: &mpsc::Sender<AgentEvent>,
         cancel: &CancellationToken,
         started: Instant,
+        spent: &Arc<Mutex<Spent>>,
     ) -> Result<RunOutcome> {
         let _ = events
             .send(AgentEvent::Started {
@@ -370,6 +396,16 @@ impl Agent {
 
             usage = usage + response.usage;
             cost += call_cost.cost_usd;
+            // Record it where a failure can still read it. Done here rather
+            // than at each exit, because the exit that loses the most — the
+            // wall clock — never runs any code in this function again.
+            {
+                let mut s = spent.lock().await;
+                s.steps = step;
+                s.usage = usage;
+                s.cost_usd = cost;
+                s.model = model.clone();
+            }
 
             let text = response.text.clone();
             if !text.is_empty() {

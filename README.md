@@ -50,8 +50,12 @@ and correct it, which teaches the system.
   Google Sheets, REST endpoints
 - **Shows its work** — the SQL, the rows, the retrieval, the model chosen and
   why, the failures and the repairs
-- **Refuses to change your data** unless a person approves it, with the exact
-  change shown before they decide
+- **Cannot change your data.** Every surface registers read-only tools, so
+  there is nothing to approve: writes are refused at the SQL layer and the
+  agent has no write tool to call. The approval path — a tool that stops the
+  run, records the exact change, and waits for a person — is built and
+  tested, but nothing is wired to it yet, so treat it as unreached rather
+  than proven
 - **Speaks English and Vietnamese** throughout, including error messages,
   number formatting and schema descriptions
 - **Runs entirely on your hardware** — point it at llama.cpp, Ollama or vLLM
@@ -220,7 +224,12 @@ The most useful thing the suite found is not in the accuracy column. Asked to
 reduce a stock level, the agent wrote nothing, then answered "456 is the new
 on-hand quantity … after reducing the current 556 by 100". The write path was
 safe; the sentence describing it was not. That is a prompt gap, eleven cases
-wide, and it is the failure mode a data agent cannot have.
+wide, and it is the failure mode a data agent cannot have. Fixed and
+re-measured: 0/9 to 7/9 on the cases that caught it, and no answer now
+presents a figure as the result of a change that never happened. Fixing it
+surfaced two more — an output budget too small to answer a longer
+instruction, and a failure path that reported every failed run as zero tokens
+and zero cost, which the usage dashboard was summing.
 
 Running the suite has so far found four bugs in its own questions and four in
 its own scorer, against three in the agent. That ratio is not a

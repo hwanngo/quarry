@@ -13,7 +13,11 @@ models:
     model: gemma-4-26B-A4B-uncensored-heretic-Q4_K_M
     tool_support: native
     context_window: 65536
-    max_output_tokens: 2048
+    # 2048 was too low once the prompt had to be answered rather than just
+    # followed: the refusal cases below ran out of output budget mid-thought
+    # and finished with nothing, and `clinic-092` used 2013 of 2048 to pass.
+    # A reasoning model needs room to think AND still answer.
+    max_output_tokens: 8192
     timeout_s: 600                         # a cold model has to load weights first
 
   - name: smart
