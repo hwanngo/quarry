@@ -73,7 +73,7 @@ export function Ask({ onSourcePicked }: { onSourcePicked?: (id: string) => void 
   const traceRows = rowsFromEvents(state.events, dict, t, te)
 
   return (
-    <div className="flex h-[calc(100vh-3rem)] min-w-0">
+    <div className="flex min-h-0 min-w-0 flex-1">
       <section className="thin-scroll flex min-w-0 flex-1 flex-col overflow-y-auto">
         <div className="mx-auto w-full max-w-[920px] flex-1 px-4 py-4">
           {state.status === 'idle' ? (

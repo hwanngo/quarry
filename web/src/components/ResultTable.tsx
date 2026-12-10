@@ -30,7 +30,7 @@ export function ResultTable({ result }: { result: QueryResult }) {
         </p>
       ) : null}
 
-      <TableWrap className="max-h-[420px] overflow-y-auto">
+      <TableWrap label={dict.ask.rows} className="max-h-[420px] overflow-y-auto">
         <Table>
           <thead>
             <Tr>

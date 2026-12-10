@@ -200,7 +200,7 @@ function TablePanel({ sourceId, table }: { sourceId: string; table: TableInfo })
         <p className="text-[12px] text-muted-foreground">{table.description}</p>
       ) : null}
 
-      <TableWrap>
+      <TableWrap label={dict.sources.schema}>
         <Table>
           <thead>
             <Tr>

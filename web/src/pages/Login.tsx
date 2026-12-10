@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useI18n } from '@/i18n'
+import { LOCALES, LOCALE_NAMES, useI18n } from '@/i18n'
 import { ApiError } from '@/lib/api'
 import { useAuth } from '@/hooks/useAuth'
 import { Button } from '@/components/ui/button'
@@ -17,7 +17,7 @@ import { Card, CardBody, Field, Input } from '@/components/ui/primitives'
  * match or the distinction leaks here instead.
  */
 export function Login() {
-  const { dict, locale, te } = useI18n()
+  const { dict, locale, setLocale, te } = useI18n()
   const { signIn, register } = useAuth()
   const [mode, setMode] = useState<'in' | 'up'>('in')
   const [email, setEmail] = useState('')
@@ -66,6 +66,27 @@ export function Login() {
             {dict.app.name}
           </h1>
           <p className="text-[13px] text-muted-foreground">{dict.app.tagline}</p>
+        </div>
+
+        {/* The switch in the shell header is behind the sign-in this screen
+            is asking for, so without one here a Vietnamese speaker on an
+            English browser has no way to read the form they must fill in. */}
+        <div className="flex justify-center">
+          <label className="sr-only" htmlFor="login-locale">
+            {dict.nav.language}
+          </label>
+          <select
+            id="login-locale"
+            value={locale}
+            onChange={(event) => setLocale(event.target.value as typeof locale)}
+            className="h-9 cursor-pointer rounded-md border border-border bg-surface px-2 text-[13px] text-foreground"
+          >
+            {LOCALES.map((l) => (
+              <option key={l} value={l}>
+                {LOCALE_NAMES[l]}
+              </option>
+            ))}
+          </select>
         </div>
 
         <Card>

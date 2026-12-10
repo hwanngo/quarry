@@ -30,7 +30,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let server = ServerConfig::from_env()?;
-    let bind = server.bind.clone();
+
+    // Two structs are called `ServerConfig`: this one, read from the
+    // environment because it holds secrets, and `config.server`, read from
+    // the file. Both declared `bind`, and only the environment's was ever
+    // used — so `bind:` in config.yaml parsed, validated and did nothing.
+    // The file owns it now, since a listen address is not a secret, and the
+    // variable stays as the override a container needs.
+    let bind = std::env::var("QUARRY_BIND").unwrap_or_else(|_| config.server.bind.clone());
+    // Read here too: `config` is moved into the state below.
+    let web_dir = std::env::var("QUARRY_WEB_DIR").unwrap_or_else(|_| config.server.web_dir.clone());
     let state = AppState::new(server, config).await?;
 
     // Idempotent, and it means `docker compose up` on an empty volume works.
@@ -55,7 +64,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Serves the built frontend when it is there, which is how the Docker
     // image ships: one process, one port, and no reverse proxy to configure
     // for an on-premise install.
-    let web_dir = std::env::var("QUARRY_WEB_DIR").unwrap_or_else(|_| "web/dist".into());
+    // Same again: `web_dir:` in config.yaml had no reader at all.
     let router = if std::path::Path::new(&web_dir).join("index.html").is_file() {
         tracing::info!(dir = %web_dir, "serving the web bundle");
         app_with_web(state, &web_dir)

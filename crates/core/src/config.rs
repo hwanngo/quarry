@@ -528,8 +528,6 @@ pub struct ServerConfig {
     pub web_dir: String,
     #[serde(default)]
     pub cors_origins: Vec<String>,
-    #[serde(default = "d_default_locale")]
-    pub default_locale: String,
     /// Requests per minute per user.
     #[serde(default = "d_rpm")]
     pub rate_limit_rpm: u32,
@@ -544,9 +542,6 @@ fn d_bind() -> String {
 fn d_web_dir() -> String {
     "web/dist".into()
 }
-fn d_default_locale() -> String {
-    "en-US".into()
-}
 fn d_rpm() -> u32 {
     60
 }
@@ -557,7 +552,6 @@ impl Default for ServerConfig {
             bind: d_bind(),
             web_dir: d_web_dir(),
             cors_origins: vec![],
-            default_locale: d_default_locale(),
             rate_limit_rpm: d_rpm(),
             daily_question_cap: 0,
         }

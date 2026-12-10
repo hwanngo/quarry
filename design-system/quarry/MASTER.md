@@ -68,13 +68,30 @@ component. Tailwind v4 reads them through `@theme`.
 | `--ring` | `#4C8DF6` | `#1E40AF` | focus |
 
 Contrast, measured against the surface each is used on, not against pure
-black (the usual way a dark theme fails WCAG):
+black (the usual way a dark theme fails WCAG). Recomputed from the shipped
+`index.css` rather than estimated — the first four figures written here were
+approximations, and one of them (`--primary`) claimed better than the truth:
 
-- `--foreground` on `--background`: **14.8:1**
-- `--muted-foreground` on `--background`: **7.1:1** — real body contrast, not
-  the grey-on-grey that makes metadata unreadable
-- `--primary` on `--background`: **6.4:1**
-- `--destructive` on `--surface`: **5.2:1**
+| | dark | light |
+|---|---|---|
+| `--foreground` on `--background` | 16.29:1 | 17.06:1 |
+| `--muted-foreground` on `--background` | 7.56:1 | 6.70:1 |
+| `--primary` on `--background` | 5.89:1 | 8.34:1 |
+| `--destructive` on `--surface` | 5.31:1 | 6.47:1 |
+
+Two light values had to change to get there. `--accent` was `#d97706`, which
+is 3.19:1 on `--surface` and 2.91:1 on `--surface-raised` — under AA at every
+size it is used at, and it was carrying an 11px label on the schema table.
+`--destructive` was `#dc2626`, 4.41:1 on `--surface-raised`, just under.
+
+**Measure the composite, not the token.** The status chip used to be
+`bg-<tone>/15 text-<tone>`, which tints the background toward the text's own
+hue: every tone landed between 2.50:1 and 4.50:1 against the background it
+actually sat on, while each token passed comfortably against the plain
+surface. Dropping the tint to 10% still left six of ten pairs failing, because
+the problem is the shared hue and not the alpha. The chip now keeps the
+surface it sits on and carries its tone in the text and the border; the worst
+pair across both themes measures 5.02:1.
 
 Rules:
 

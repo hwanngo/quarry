@@ -18,10 +18,13 @@
   --border: #dbeafe;
   --primary: #1e40af;
   --on-primary: #ffffff;
-  --accent: #d97706;
+  /* Was #d97706, which is 3.19:1 on --surface and 2.91:1 on
+     --surface-raised: under AA for text at any size it is used at. */
+  --accent: #854d0e;
   --success: #15803d;
   --warning: #b45309;
-  --destructive: #dc2626;
+  /* Was #dc2626: 4.41:1 on --surface-raised, just under AA. */
+  --destructive: #b91c1c;
   --ring: #1e40af;
 }
 

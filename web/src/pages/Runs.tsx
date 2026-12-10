@@ -65,7 +65,7 @@ export function Runs() {
           body={dict.runs.emptyBody}
         />
       ) : (
-        <TableWrap>
+        <TableWrap label={dict.runs.title}>
           <Table>
             <thead>
               <Tr>

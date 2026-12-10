@@ -194,6 +194,7 @@ function ActionCard({ action }: { action: PendingAction }) {
 
 /** The payload as a table when it is rows, as formatted JSON when it is not. */
 function PayloadTable({ payload }: { payload: unknown }) {
+  const { dict } = useI18n()
   const rows =
     payload && typeof payload === 'object' && 'rows' in payload
       ? (payload as { rows?: unknown }).rows
@@ -202,7 +203,7 @@ function PayloadTable({ payload }: { payload: unknown }) {
   if (Array.isArray(rows) && rows.length > 0 && typeof rows[0] === 'object') {
     const columns = Object.keys(rows[0] as Record<string, unknown>)
     return (
-      <TableWrap className="max-h-64 overflow-y-auto">
+      <TableWrap label={dict.approvals.payload} className="max-h-64 overflow-y-auto">
         <Table>
           <thead>
             <Tr>

@@ -8,9 +8,15 @@ import { cn } from '@/lib/utils'
  * The wrapper scrolls horizontally so a wide result never makes the page
  * scroll sideways.
  */
-export function TableWrap({ className, ...props }: ComponentProps<'div'>) {
+export function TableWrap({ className, label, ...props }: ComponentProps<'div'> & { label: string }) {
   return (
+    // `tabIndex` is what lets a keyboard reach the scrollbar: without it a
+    // wide result is readable with a mouse and truncated without one
+    // (WCAG 2.1.1). A focusable region needs a name, hence `label`.
     <div
+      role="region"
+      aria-label={label}
+      tabIndex={0}
       className={cn('thin-scroll overflow-x-auto rounded-md border border-border', className)}
       {...props}
     />

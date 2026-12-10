@@ -49,13 +49,16 @@ export function Shell({
   const { dict, locale, setLocale } = useI18n()
 
   return (
-    <div className="flex min-h-screen bg-background">
+    <div className="flex h-screen overflow-hidden bg-background">
       {/* Under 768px this becomes a bottom bar; see the media query below. */}
       <nav
         aria-label={dict.app.name}
         className={cn(
           'z-20 flex shrink-0 flex-col border-border bg-surface',
           'max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:h-14 max-md:flex-row max-md:border-t',
+          // The home indicator on a notched phone sits in the bottom ~34px.
+          // Without this the labels are under the user's own thumb bar.
+          'max-md:pb-[env(safe-area-inset-bottom)] max-md:h-[calc(3.5rem+env(safe-area-inset-bottom))]',
           'md:w-16 md:border-r lg:w-48',
         )}
       >
@@ -72,7 +75,9 @@ export function Shell({
                 className={({ isActive }) =>
                   cn(
                     'flex items-center gap-3 text-[13px] transition-colors duration-150',
-                    'max-md:h-14 max-md:flex-col max-md:justify-center max-md:gap-0.5 max-md:text-[11px]',
+                    'max-md:h-full max-md:flex-col max-md:justify-center max-md:gap-0.5',
+                    // 11px left "Ch\u1edd ph\u00ea duy\u1ec7t" 1px from its neighbour at 375px.
+                    'max-md:px-0.5 max-md:text-[10px] max-md:leading-tight max-md:text-center',
                     'md:h-10 md:px-4 lg:px-4',
                     isActive
                       ? 'bg-primary/10 text-primary md:border-l-2 md:border-primary'
@@ -98,7 +103,7 @@ export function Shell({
         </ul>
       </nav>
 
-      <div className="flex min-w-0 flex-1 flex-col max-md:pb-14">
+      <div className="flex min-w-0 min-h-0 flex-1 flex-col max-md:pb-[calc(3.5rem+env(safe-area-inset-bottom))]">
         <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border bg-surface px-4">
           {headerRight}
           <div className="ml-auto flex items-center gap-1">
@@ -130,7 +135,11 @@ export function Shell({
             </Button>
           </div>
         </header>
-        <main className="min-w-0 flex-1">{children}</main>
+        {/* The shell owns the viewport; this is the only thing that scrolls.
+            Ask fills it exactly and scrolls its own conversation inside. */}
+        <main className="thin-scroll flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
+          {children}
+        </main>
       </div>
     </div>
   )

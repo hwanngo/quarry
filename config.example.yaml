@@ -66,6 +66,10 @@ cache:
 server:
   bind: 0.0.0.0:8080
   web_dir: web/dist
-  default_locale: en-US
+  # There is no `default_locale` here. The browser's own Accept-Language
+  # decides what a new visitor sees, and their explicit choice in the header
+  # is remembered after that — a server-side default would have to reach the
+  # page before it renders, and anything that arrives later shows the wrong
+  # language first and then swaps it.
   rate_limit_rpm: 60
   daily_question_cap: 0      # the public demo sets this
