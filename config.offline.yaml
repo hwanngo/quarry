@@ -1,0 +1,20 @@
+# Offline profile: nothing may leave the host. `offline_only` is validated at
+# startup, so a cloud base_url here is a hard startup failure, not a warning.
+models:
+  - name: local
+    protocol: openai
+    base_url: http://llama:8080/v1     # the compose service name
+    model: <your-local-model-id>
+    tool_support: native               # set json_prompt if the build has no tools
+    context_window: 32768
+    timeout_s: 600
+
+routing:
+  default: local
+
+guardrails:
+  offline_only: true
+  mask_pii: true
+
+cache:
+  enabled: true

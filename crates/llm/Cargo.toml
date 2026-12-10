@@ -1,7 +1,44 @@
 [package]
 name = "quarry-llm"
+description = "Model gateway: two wire protocols, streaming, tool calling, routing, retry, cache"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# The record/replay mock model server. Enabled by dev builds, the eval runner
+# and the e2e compose stack; off in the shipped image.
+mock = ["dep:axum", "dep:tokio-stream"]
 
 [dependencies]
+quarry-core.workspace = true
+tokio = { workspace = true }
+tokio-stream = { workspace = true, optional = true }
+async-stream.workspace = true
+futures.workspace = true
+async-trait.workspace = true
+reqwest.workspace = true
+eventsource-stream.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+sha2.workspace = true
+hex.workspace = true
+rand.workspace = true
+parking_lot.workspace = true
+chrono.workspace = true
+axum = { workspace = true, optional = true }
+
+[dev-dependencies]
+quarry-llm = { path = ".", features = ["mock"] }
+wiremock.workspace = true
+insta.workspace = true
+tokio = { workspace = true }

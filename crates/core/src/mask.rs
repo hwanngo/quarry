@@ -14,12 +14,12 @@ static EMAIL: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)\b[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}\b").unwrap());
 
 // Vietnamese mobile (0xxxxxxxxx / +84xxxxxxxxx) and generic international.
-static PHONE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?:\+?\d{1,3}[\s.\-]?)?(?:\(?\d{2,4}\)?[\s.\-]?){2,4}\d{2,4}").unwrap());
+static PHONE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?:\+?\d{1,3}[\s.\-]?)?(?:\(?\d{2,4}\)?[\s.\-]?){2,4}\d{2,4}").unwrap()
+});
 
 // 13–19 digits with optional separators: card-shaped.
-static CARD: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"\b(?:\d[ \-]?){12,18}\d\b").unwrap());
+static CARD: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b(?:\d[ \-]?){12,18}\d\b").unwrap());
 
 /// Replace e-mails, phone-shaped and card-shaped strings with typed markers.
 ///
@@ -40,7 +40,11 @@ pub fn mask_pii(text: &str) -> String {
             let digits = m.chars().filter(char::is_ascii_digit).count();
             // 9–12 digits is a phone; shorter is an ordinary number, longer was
             // already handled as a card.
-            if (9..=12).contains(&digits) { "[phone]".to_string() } else { m.to_string() }
+            if (9..=12).contains(&digits) {
+                "[phone]".to_string()
+            } else {
+                m.to_string()
+            }
         })
         .into_owned()
 }

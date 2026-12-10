@@ -229,7 +229,10 @@ fn d_cache_ttl() -> u64 {
 
 impl Default for CacheConfig {
     fn default() -> Self {
-        Self { enabled: true, ttl_s: d_cache_ttl() }
+        Self {
+            enabled: true,
+            ttl_s: d_cache_ttl(),
+        }
     }
 }
 
@@ -367,13 +370,15 @@ impl Config {
     }
 
     pub fn model(&self, name: &str) -> Result<&ModelConfig> {
-        self.models.iter().find(|m| m.name == name).ok_or_else(|| {
-            QuarryError::new(ErrorCode::ModelNotConfigured).param("model", name)
-        })
+        self.models
+            .iter()
+            .find(|m| m.name == name)
+            .ok_or_else(|| QuarryError::new(ErrorCode::ModelNotConfigured).param("model", name))
     }
 
     pub fn default_model(&self) -> &ModelConfig {
-        self.model(&self.routing.default).expect("validated at load")
+        self.model(&self.routing.default)
+            .expect("validated at load")
     }
 }
 
@@ -462,7 +467,10 @@ guardrails:
     #[test]
     fn chat_url_follows_the_protocol_not_the_vendor() {
         let cfg = Config::from_yaml(LOCAL_ONLY).unwrap();
-        assert_eq!(cfg.models[0].chat_url(), "http://localhost:11435/v1/chat/completions");
+        assert_eq!(
+            cfg.models[0].chat_url(),
+            "http://localhost:11435/v1/chat/completions"
+        );
     }
 
     #[test]
@@ -477,6 +485,9 @@ guardrails:
             "routing:",
             "  - name: local\n    protocol: openai\n    base_url: http://localhost:1/v1\n    model: x\nrouting:",
         );
-        assert_eq!(Config::from_yaml(&yaml).unwrap_err().code, ErrorCode::ConfigInvalid);
+        assert_eq!(
+            Config::from_yaml(&yaml).unwrap_err().code,
+            ErrorCode::ConfigInvalid
+        );
     }
 }

@@ -80,7 +80,11 @@ impl ChatRequest {
     pub fn estimated_tokens(&self) -> u64 {
         let chars: usize = self.system.as_ref().map_or(0, String::len)
             + self.messages.iter().map(Message::char_len).sum::<usize>()
-            + self.tools.iter().map(|t| t.description.len() + t.input_schema.to_string().len()).sum::<usize>();
+            + self
+                .tools
+                .iter()
+                .map(|t| t.description.len() + t.input_schema.to_string().len())
+                .sum::<usize>();
         // ~3.5 chars per token averaged over English and Vietnamese text.
         (chars as f64 / 3.5).ceil() as u64
     }
@@ -155,7 +159,10 @@ pub enum StreamEvent {
     /// object must never reach a tool.
     ToolCall(ToolCall),
     /// Terminal event, exactly once.
-    Done { finish_reason: FinishReason, usage: Usage },
+    Done {
+        finish_reason: FinishReason,
+        usage: Usage,
+    },
 }
 
 #[cfg(test)]
@@ -165,8 +172,16 @@ mod tests {
     #[test]
     fn usage_adds_across_steps() {
         let total: Usage = vec![
-            Usage { tokens_in: 100, tokens_out: 20, cached_in: 0 },
-            Usage { tokens_in: 50, tokens_out: 10, cached_in: 40 },
+            Usage {
+                tokens_in: 100,
+                tokens_out: 20,
+                cached_in: 0,
+            },
+            Usage {
+                tokens_in: 50,
+                tokens_out: 10,
+                cached_in: 40,
+            },
         ]
         .into_iter()
         .sum();

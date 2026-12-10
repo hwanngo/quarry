@@ -43,7 +43,11 @@ pub struct Column {
 
 impl Column {
     pub fn new(name: impl Into<String>, kind: ColumnKind) -> Self {
-        Self { name: name.into(), kind, masked: false }
+        Self {
+            name: name.into(),
+            kind,
+            masked: false,
+        }
     }
 }
 
@@ -71,7 +75,10 @@ impl Value {
             Value::Bool(b) => b.to_string(),
             Value::Int(i) => i.to_string(),
             // Normalise float noise so 0.30000000000000004 == 0.3 in evals.
-            Value::Float(f) => format!("{:.6}", f).trim_end_matches('0').trim_end_matches('.').to_string(),
+            Value::Float(f) => format!("{:.6}", f)
+                .trim_end_matches('0')
+                .trim_end_matches('.')
+                .to_string(),
             Value::Text(s) => s.trim().to_string(),
             Value::Json(j) => j.to_string(),
         }
@@ -93,7 +100,13 @@ pub struct QueryResult {
 
 impl QueryResult {
     pub fn empty() -> Self {
-        Self { columns: vec![], rows: vec![], truncated: false, elapsed_ms: 0, sql: None }
+        Self {
+            columns: vec![],
+            rows: vec![],
+            truncated: false,
+            elapsed_ms: 0,
+            sql: None,
+        }
     }
 
     pub fn row_count(&self) -> usize {
@@ -101,7 +114,9 @@ impl QueryResult {
     }
 
     pub fn column_index(&self, name: &str) -> Option<usize> {
-        self.columns.iter().position(|c| c.name.eq_ignore_ascii_case(name))
+        self.columns
+            .iter()
+            .position(|c| c.name.eq_ignore_ascii_case(name))
     }
 
     /// Compact Markdown for the model's context. Large results are cut to
@@ -188,7 +203,10 @@ mod tests {
 
     fn result_of(rows: Vec<Vec<Value>>) -> QueryResult {
         QueryResult {
-            columns: vec![Column::new("city", ColumnKind::Text), Column::new("n", ColumnKind::Integer)],
+            columns: vec![
+                Column::new("city", ColumnKind::Text),
+                Column::new("n", ColumnKind::Integer),
+            ],
             rows,
             truncated: false,
             elapsed_ms: 1,
@@ -206,7 +224,10 @@ mod tests {
             vec![Value::Text("Hue".into()), Value::Int(1)],
             vec![Value::Text("Hanoi".into()), Value::Int(2)],
         ]);
-        assert!(a.equivalent_to(&b), "eval grades the row set, not the order");
+        assert!(
+            a.equivalent_to(&b),
+            "eval grades the row set, not the order"
+        );
     }
 
     #[test]
@@ -219,7 +240,9 @@ mod tests {
 
     #[test]
     fn markdown_tells_the_model_it_is_seeing_a_slice() {
-        let rows = (0..10).map(|i| vec![Value::Text(format!("c{i}")), Value::Int(i)]).collect();
+        let rows = (0..10)
+            .map(|i| vec![Value::Text(format!("c{i}")), Value::Int(i)])
+            .collect();
         let md = result_of(rows).to_markdown(3);
         assert!(md.contains("3 of 10 rows shown"));
     }

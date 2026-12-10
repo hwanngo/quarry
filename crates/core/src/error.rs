@@ -104,7 +104,11 @@ impl ErrorCode {
         use ErrorCode::*;
         matches!(
             self,
-            ProviderUnavailable | ProviderRateLimited | SourceUnreachable | RateLimited | SqlTimeout
+            ProviderUnavailable
+                | ProviderRateLimited
+                | SourceUnreachable
+                | RateLimited
+                | SqlTimeout
         )
     }
 }
@@ -126,7 +130,11 @@ pub struct QuarryError {
 
 impl QuarryError {
     pub fn new(code: ErrorCode) -> Self {
-        Self { code, params: BTreeMap::new(), detail: None }
+        Self {
+            code,
+            params: BTreeMap::new(),
+            detail: None,
+        }
     }
 
     /// Add a value the localised message can interpolate.

@@ -15,13 +15,13 @@ pub mod message;
 pub mod result;
 pub mod traits;
 
-pub use error::{ErrorCode, QuarryError, Result};
-pub use ids::*;
-pub use message::{ContentBlock, Message, Role, ToolCall, ToolResult};
-pub use result::{Column, ColumnKind, QueryResult, Value};
 pub use chart::{ChartKind, ChartSpec};
 pub use config::{Config, ModelConfig, Protocol, ToolSupport};
+pub use error::{ErrorCode, QuarryError, Result};
+pub use ids::*;
 pub use llm::{ChatRequest, ChatResponse, FinishReason, StreamEvent, ToolChoice, Usage};
+pub use message::{ContentBlock, Message, Role, ToolCall, ToolResult};
+pub use result::{Column, ColumnKind, QueryResult, Value};
 pub use traits::{
     ColumnDescriptor, Connector, LlmProvider, TableDescriptor, Tool, ToolContext, ToolDecl,
     ToolOutput,

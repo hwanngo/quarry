@@ -206,7 +206,10 @@ pub struct ToolOutput {
 
 impl ToolOutput {
     pub fn text(content: impl Into<String>) -> Self {
-        Self { content: content.into(), ..Default::default() }
+        Self {
+            content: content.into(),
+            ..Default::default()
+        }
     }
 
     pub fn with_result(mut self, result: QueryResult) -> Self {
@@ -237,8 +240,14 @@ mod tests {
             description: Some("retail customers".into()),
             approx_rows: Some(1200),
             columns: vec![
-                ColumnDescriptor { primary_key: true, ..ColumnDescriptor::new("id", "bigint") },
-                ColumnDescriptor { sensitive: true, ..ColumnDescriptor::new("email", "text") },
+                ColumnDescriptor {
+                    primary_key: true,
+                    ..ColumnDescriptor::new("id", "bigint")
+                },
+                ColumnDescriptor {
+                    sensitive: true,
+                    ..ColumnDescriptor::new("email", "text")
+                },
             ],
         };
         let p = t.to_prompt();

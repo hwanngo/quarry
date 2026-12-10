@@ -1,0 +1,71 @@
+# Quarry configuration.
+#
+# A model is a protocol plus a base_url, never a vendor name. Pointing `fast`
+# at llama.cpp instead of OpenAI is this file, not a rebuild.
+#
+# Local setup detected on this machine: llama-swap on :11435, two builds that
+# both advertise native function calling.
+
+models:
+  - name: fast
+    protocol: openai                       # OpenAI-compatible /chat/completions
+    base_url: http://localhost:11435/v1    # llama-swap / llama.cpp server
+    model: gemma-4-26B-A4B-uncensored-heretic-Q4_K_M
+    tool_support: native
+    context_window: 65536
+    max_output_tokens: 2048
+    timeout_s: 600                         # a cold model has to load weights first
+
+  - name: smart
+    protocol: openai
+    base_url: http://localhost:11435/v1
+    model: Qwen4-35B-A3B-uncensored-heretic-v2-UD-Q4_K_XL
+    tool_support: native
+    context_window: 65536
+    max_output_tokens: 4096
+    timeout_s: 600
+
+  # Cloud models are the same shape; uncomment and export the key to use one.
+  # - name: cloud
+  #   protocol: anthropic                  # Anthropic-compatible /v1/messages
+  #   base_url: https://api.anthropic.com
+  #   model: <model-id>
+  #   api_key_env: ANTHROPIC_API_KEY
+  #   price_in_per_mtok: 3.0
+  #   price_out_per_mtok: 15.0
+
+routing:
+  default: fast
+  hard_questions: smart
+  # Set this to a model whose server exposes /v1/embeddings. Without it,
+  # schema retrieval falls back to lexical search instead of failing.
+  # embeddings: embed
+  escalate_above_tables: 3
+  escalate_above_chars: 280
+
+limits:
+  max_steps: 8
+  token_budget: 60000
+  wall_clock_s: 180          # generous: a local model is slower than a cloud one
+  sql_row_limit: 5000
+  sql_timeout_ms: 15000
+  max_repairs_per_error: 2
+  model_preview_rows: 50
+
+guardrails:
+  enforce_select_only: true
+  auto_limit: true
+  mask_pii: false
+  offline_only: false        # true also forbids any off-host base_url
+  always_approve: []
+
+cache:
+  enabled: true
+  ttl_s: 86400
+
+server:
+  bind: 0.0.0.0:8080
+  web_dir: web/dist
+  default_locale: en-US
+  rate_limit_rpm: 60
+  daily_question_cap: 0      # the public demo sets this

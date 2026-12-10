@@ -37,9 +37,13 @@ pub struct ToolResult {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ContentBlock {
-    Text { text: String },
+    Text {
+        text: String,
+    },
     /// The model's visible reasoning, when the provider exposes it.
-    Thinking { text: String },
+    Thinking {
+        text: String,
+    },
     ToolUse(ToolCall),
     ToolResult(ToolResult),
 }
@@ -64,7 +68,10 @@ impl Message {
     }
 
     pub fn text(role: Role, text: impl Into<String>) -> Self {
-        Self { role, content: vec![ContentBlock::Text { text: text.into() }] }
+        Self {
+            role,
+            content: vec![ContentBlock::Text { text: text.into() }],
+        }
     }
 
     pub fn tool_results(results: Vec<ToolResult>) -> Self {
@@ -80,7 +87,10 @@ impl Message {
             content.push(ContentBlock::Text { text: t });
         }
         content.extend(calls.into_iter().map(ContentBlock::ToolUse));
-        Self { role: Role::Assistant, content }
+        Self {
+            role: Role::Assistant,
+            content,
+        }
     }
 
     /// Visible text only — thinking blocks and tool plumbing are dropped.

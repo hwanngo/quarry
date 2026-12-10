@@ -49,7 +49,9 @@ pub struct ChartSpec {
     pub stacked: Option<bool>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ValueFormat {
     #[default]
@@ -232,7 +234,10 @@ mod tests {
     #[test]
     fn text_column_cannot_be_a_value_axis() {
         let r = QueryResult {
-            columns: vec![Column::new("city", ColumnKind::Text), Column::new("note", ColumnKind::Text)],
+            columns: vec![
+                Column::new("city", ColumnKind::Text),
+                Column::new("note", ColumnKind::Text),
+            ],
             rows: vec![],
             truncated: false,
             elapsed_ms: 0,
@@ -254,7 +259,10 @@ mod tests {
 
     #[test]
     fn a_date_column_suggests_a_line() {
-        assert_eq!(ChartSpec::suggest(&sales(), "Revenue").kind, ChartKind::Line);
+        assert_eq!(
+            ChartSpec::suggest(&sales(), "Revenue").kind,
+            ChartKind::Line
+        );
     }
 
     #[test]
