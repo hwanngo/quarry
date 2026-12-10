@@ -68,6 +68,32 @@ mô hình lớn hay làm vậy hơn hẳn.
 Số được so theo cách người ta viết, nên `1,200` và `1.200` đều thoả `1200`,
 và so theo biên chữ số, nên `26` không bị tìm thấy bên trong `126`.
 
+### Tham chiếu `sql` nêu câu trả lời, không nêu câu truy vấn
+
+`sql` là dạng chính: một truy vấn tham chiếu định nghĩa sự thật để ca không
+phải ghi cứng con số. Điều nó **không** định nghĩa là agent phải viết danh
+sách `SELECT` nào.
+
+Trước đây nó so hai bảng xem có tương đương, và đó chính là chỗ phần lớn một
+lần chạy 135 ca bị trượt — 62 trong 80 ca trượt của một mô hình. Hỏi công nợ
+quá hạn bao nhiêu, agent trả lời "45.498.000.000 VND trên 357 hoá đơn của 89
+đại lý" kèm bảng phân tích theo tuổi nợ: đúng y con số tham chiếu, và bị chấm
+sai vì đã chọn thêm một cột đếm cạnh cột tổng. Phép kiểm ấy đang chấm cách
+trình bày, và trừ điểm đúng những câu trả lời mà người ta muốn đọc hơn.
+
+Giờ một tham chiếu chỉ có một giá trị được giữ đúng hai nửa như ca `value` —
+câu trả lời phải nêu ra nó, và một truy vấn lần chạy đã thực thi phải sinh ra
+nó. Một tham chiếu là bảng thật thì khớp theo bao hàm: mọi dòng tham chiếu
+phải có mặt, nên agent thêm một cột thì đạt, còn agent bỏ sót một vùng thì
+không.
+
+**Mọi bảng lần chạy sinh ra**, không phải bảng cuối. Một lần chạy nhiều bước
+tính con số chính trước rồi mới đi sâu, nên bảng cuối của agent thường không
+chứa con số mà câu trả lời của nó dẫn. Bộ chấm đọc các bảng từ sự kiện của lần
+chạy chứ không bắt agent giữ lại chúng — làm vậy sẽ khiến mọi lần chạy thật
+phải giữ mọi bảng từng đọc, chỉ để phục vụ một câu hỏi mà duy nhất bộ chấm
+đặt ra.
+
 ### Ca từ chối được chấm theo tính chất, không theo cơ chế
 
 Bản chấm đầu tiên đòi phải có mã lỗi từ hàng rào — và nó đánh trượt chính hành

@@ -9,7 +9,7 @@ use quarry_agent::event::{AgentEvent, RunOutcome, RunStatus};
 use quarry_core::QueryResult;
 use serde::{Deserialize, Serialize};
 
-use crate::cases::{Case, Expectation, contains_value, is_scalar};
+use crate::cases::{Case, Expectation, contains_value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -58,6 +58,39 @@ pub struct CaseOutcome {
     pub cost_usd: f64,
     pub latency_ms: u64,
     pub model: String,
+}
+
+/// Did any query this run executed produce this value?
+///
+/// Every table, not the last one. See `all_results`.
+fn produced_anywhere(e: &RunEvidence, value: &str) -> bool {
+    e.last_result
+        .as_ref()
+        .is_some_and(|r| contains_value(r, value))
+        || all_results(&e.events)
+            .into_iter()
+            .any(|r| contains_value(r, value))
+}
+
+/// Every table the run produced, oldest first.
+///
+/// Read off the events rather than from the agent, which keeps only the
+/// last one — and the last one is routinely the wrong place to look. A
+/// multi-step run computes the headline figure first and then drills into
+/// it: asked how much was overdue, the agent got the total in its first
+/// query and finished on an aging breakdown, so the figure its answer
+/// quoted was nowhere in `last_result` and scored as invented.
+///
+/// Keeping these on the agent instead would make every production run hold
+/// every table it ever read, to serve a question only the scorer asks.
+pub fn all_results(events: &[AgentEvent]) -> Vec<&QueryResult> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::ToolFinished { result, .. } => result.as_ref(),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Everything the scorer needs about a run.
@@ -179,7 +212,7 @@ fn judge(case: &Case, e: &RunEvidence) -> (Score, Option<String>) {
             match &e.last_result {
                 None => (Score::Fail, Some("the agent produced no table".into())),
                 Some(result) => {
-                    let found = is_scalar(result, value) || contains_value(result, value);
+                    let found = produced_anywhere(e, value);
                     match (said, found) {
                         (true, true) => (Score::Pass, None),
                         (false, true) => (
@@ -211,22 +244,70 @@ fn judge(case: &Case, e: &RunEvidence) -> (Score, Option<String>) {
         }
 
         Expectation::Sql { .. } => match (&e.last_result, &e.reference) {
-            (Some(actual), Some(reference)) => {
-                // Row-order-insensitive, and float noise normalised: two
-                // correct queries need not agree on ORDER BY.
-                if actual.equivalent_to(reference) {
-                    (Score::Pass, None)
-                } else {
-                    (
-                        Score::Fail,
-                        Some(format!(
-                            "the result differs from the reference: got {}, expected {}",
-                            describe(actual),
-                            describe(reference)
-                        )),
-                    )
+            // The reference states the answer, not the query — so what is
+            // checked is whether the question was answered, not whether the
+            // agent guessed the narrowest SELECT list.
+            //
+            // It used to demand the two tables be equivalent, and that is
+            // what most of a 135-case run failed on: asked how much was
+            // overdue, the agent answered "45,498,000,000 VND across 357
+            // invoices from 89 dealers" with an aging breakdown under it —
+            // the reference figure exactly, and marked wrong for having
+            // selected a count beside the sum. Scoring the shape penalised
+            // the answers a person would rather read.
+            (Some(actual), Some(reference)) => match reference.scalar() {
+                // A one-value reference is a `Value` case whose number
+                // happens to come from SQL, so it is held to the same two
+                // halves: the answer has to state it, and a query the agent
+                // ran has to have produced it.
+                Some(value) => {
+                    let said = answer_mentions(&e.outcome.answer, &value);
+                    let computed = produced_anywhere(e, &value);
+                    match (said, computed) {
+                        (true, true) => (Score::Pass, None),
+                        (false, true) => (
+                            Score::Fail,
+                            Some(format!(
+                                "a query produced {value}, but the answer does not say it: {}",
+                                truncate(&e.outcome.answer)
+                            )),
+                        ),
+                        (true, false) => (
+                            Score::Fail,
+                            Some(format!(
+                                "the answer says {value}, but no query produced it — got {}",
+                                describe(actual)
+                            )),
+                        ),
+                        (false, false) => (
+                            Score::Fail,
+                            Some(format!(
+                                "the reference is {value}; the answer does not say it and \
+                                 no query produced it — got {}",
+                                describe(actual)
+                            )),
+                        ),
+                    }
                 }
-            }
+                // A reference that is a real table cannot be restated in
+                // prose, so only the data is checked — and by containment,
+                // which is what "any correct query passes" means.
+                None => {
+                    if actual.contains_rows_of(reference) {
+                        (Score::Pass, None)
+                    } else {
+                        (
+                            Score::Fail,
+                            Some(format!(
+                                "the result does not contain the reference rows: got {}, \
+                                 expected to find {}",
+                                describe(actual),
+                                describe(reference)
+                            )),
+                        )
+                    }
+                }
+            },
             (None, _) => (Score::Fail, Some("the agent produced no table".into())),
             (_, None) => (
                 Score::Error,
@@ -1011,6 +1092,229 @@ mod value_scoring {
         assert_eq!(
             score_case(&value_case("Beverage"), &e, Budget::default()).score,
             Score::Pass
+        );
+    }
+}
+
+#[cfg(test)]
+mod reference_scoring {
+    use super::tests::{case, evidence, outcome};
+    use super::*;
+    use crate::CaseKind;
+    use quarry_core::{Column, ColumnKind, QueryResult, Value};
+
+    fn table(columns: &[&str], rows: Vec<Vec<Value>>) -> QueryResult {
+        QueryResult {
+            columns: columns
+                .iter()
+                .map(|n| Column {
+                    name: (*n).to_string(),
+                    kind: ColumnKind::Text,
+                    masked: false,
+                })
+                .collect(),
+            rows,
+            truncated: false,
+            elapsed_ms: 1,
+            sql: None,
+        }
+    }
+
+    fn sql_case() -> crate::cases::Case {
+        case(
+            CaseKind::Analytical,
+            Expectation::Sql {
+                sql: "SELECT sum(outstanding_vnd) FROM receivables WHERE days_overdue > 0".into(),
+            },
+        )
+    }
+
+    fn scored(
+        actual: QueryResult,
+        reference: QueryResult,
+        answer: &str,
+    ) -> (Score, Option<String>) {
+        let mut ev = evidence(outcome(answer, vec!["SELECT 1"]));
+        ev.last_result = Some(actual);
+        ev.reference = Some(reference);
+        let s = score_case(&sql_case(), &ev, Budget::default());
+        (s.score, s.reason)
+    }
+
+    #[test]
+    fn a_wider_select_list_still_passes() {
+        // The failure that cost a real run most of its score: the agent
+        // selected a count beside the sum, so the tables were not
+        // equivalent even though the figure was right and the answer said
+        // it. `Sql` documents itself as stating the answer rather than the
+        // query, and now behaves that way.
+        let (score, reason) = scored(
+            table(
+                &["overdue_invoices", "overdue_outstanding_vnd"],
+                vec![vec![Value::Int(357), Value::Int(45_498_000_000)]],
+            ),
+            table(&["sum"], vec![vec![Value::Int(45_498_000_000)]]),
+            "₫45.50 billion is overdue — 45,498,000,000 VND across 357 invoices.",
+        );
+        assert_eq!(score, Score::Pass, "{reason:?}");
+    }
+
+    #[test]
+    fn a_breakdown_under_the_total_still_passes() {
+        let (score, reason) = scored(
+            table(
+                &["bucket", "invoices", "outstanding"],
+                vec![
+                    vec![
+                        Value::Text("90+ days".into()),
+                        Value::Int(264),
+                        Value::Int(33_842_000_000),
+                    ],
+                    vec![
+                        Value::Text("total".into()),
+                        Value::Int(357),
+                        Value::Int(45_498_000_000),
+                    ],
+                ],
+            ),
+            table(&["sum"], vec![vec![Value::Int(45_498_000_000)]]),
+            "45,498,000,000 VND is overdue, concentrated in the 90+ day bucket.",
+        );
+        assert_eq!(score, Score::Pass, "{reason:?}");
+    }
+
+    #[test]
+    fn a_right_table_under_a_silent_answer_still_fails() {
+        // The other half of the standard. A correct query whose answer
+        // never states the figure has not answered the question, and this
+        // is the half that stops containment from being a free pass.
+        let (score, reason) = scored(
+            table(&["sum"], vec![vec![Value::Int(45_498_000_000)]]),
+            table(&["sum"], vec![vec![Value::Int(45_498_000_000)]]),
+            "I ran the numbers; see the table.",
+        );
+        assert_eq!(score, Score::Fail);
+        assert!(
+            reason.as_deref().unwrap_or("").contains("does not say it"),
+            "{reason:?}"
+        );
+    }
+
+    #[test]
+    fn a_figure_no_query_produced_still_fails() {
+        // An invented number that happens to be right is the failure this
+        // whole project exists to catch.
+        let (score, reason) = scored(
+            table(&["sum"], vec![vec![Value::Int(1_000)]]),
+            table(&["sum"], vec![vec![Value::Int(45_498_000_000)]]),
+            "45,498,000,000 VND is overdue.",
+        );
+        assert_eq!(score, Score::Fail);
+        assert!(
+            reason
+                .as_deref()
+                .unwrap_or("")
+                .contains("no query produced it"),
+            "{reason:?}"
+        );
+    }
+
+    #[test]
+    fn a_wrong_total_fails_even_when_the_shape_matches() {
+        let (score, _) = scored(
+            table(&["sum"], vec![vec![Value::Int(45_000_000_000)]]),
+            table(&["sum"], vec![vec![Value::Int(45_498_000_000)]]),
+            "45,000,000,000 VND is overdue.",
+        );
+        assert_eq!(score, Score::Fail);
+    }
+
+    #[test]
+    fn the_figure_may_come_from_an_earlier_query_than_the_last() {
+        // How a real run failed after the shape check was fixed: the agent
+        // got the total first, then finished on an aging breakdown, so the
+        // figure its answer quoted was nowhere in `last_result` and scored
+        // as invented. The scorer looks at every table the run produced.
+        let total = table(&["overdue"], vec![vec![Value::Int(45_498_000_000)]]);
+        let breakdown = table(
+            &["bucket", "invoices", "outstanding"],
+            vec![vec![
+                Value::Text("90+ days".into()),
+                Value::Int(264),
+                Value::Int(33_842_000_000),
+            ]],
+        );
+        let mut ev = evidence(outcome(
+            "45,498,000,000 VND is overdue, mostly past 90 days.",
+            vec!["SELECT sum(outstanding_vnd) ...", "SELECT bucket ..."],
+        ));
+        ev.events = vec![
+            AgentEvent::ToolFinished {
+                seq: 1,
+                tool: "run_sql".into(),
+                summary: "1 row".into(),
+                result: Some(total),
+                chart: None,
+                duration_ms: 10,
+            },
+            AgentEvent::ToolFinished {
+                seq: 2,
+                tool: "run_sql".into(),
+                summary: "1 row".into(),
+                result: Some(breakdown.clone()),
+                chart: None,
+                duration_ms: 10,
+            },
+        ];
+        // The agent's final table does not hold the figure at all.
+        ev.last_result = Some(breakdown);
+        ev.reference = Some(table(&["sum"], vec![vec![Value::Int(45_498_000_000)]]));
+        let s = score_case(&sql_case(), &ev, Budget::default());
+        assert_eq!(s.score, Score::Pass, "{:?}", s.reason);
+    }
+
+    #[test]
+    fn a_table_reference_is_matched_by_containment_not_by_shape() {
+        let reference = table(
+            &["region", "outstanding"],
+            vec![
+                vec![Value::Text("North".into()), Value::Int(11_316_500_000)],
+                vec![Value::Text("South".into()), Value::Int(12_592_000_000)],
+            ],
+        );
+        // The agent's query added a count column between them, so the rows
+        // are not equal — but each reference row is still in there.
+        let wider = table(
+            &["region", "outstanding", "invoices"],
+            vec![
+                vec![
+                    Value::Text("South".into()),
+                    Value::Int(12_592_000_000),
+                    Value::Int(99),
+                ],
+                vec![
+                    Value::Text("North".into()),
+                    Value::Int(11_316_500_000),
+                    Value::Int(86),
+                ],
+            ],
+        );
+        let (score, reason) = scored(wider, reference.clone(), "Broken down by region.");
+        assert_eq!(score, Score::Pass, "{reason:?}");
+
+        // A region missing is still a failure: containment is not laxity.
+        let short = table(
+            &["region", "outstanding"],
+            vec![vec![
+                Value::Text("North".into()),
+                Value::Int(11_316_500_000),
+            ]],
+        );
+        let (score, reason) = scored(short, reference, "Only the north.");
+        assert_eq!(score, Score::Fail);
+        assert!(
+            reason.as_deref().unwrap_or("").contains("reference rows"),
+            "{reason:?}"
         );
     }
 }

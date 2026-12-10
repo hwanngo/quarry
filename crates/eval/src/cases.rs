@@ -158,13 +158,6 @@ impl Expectation {
     }
 }
 
-/// Does a result hold exactly this one value?
-pub fn is_scalar(result: &QueryResult, expected: &str) -> bool {
-    result.rows.len() == 1
-        && result.rows[0].len() == 1
-        && result.rows[0][0].to_compare_string() == expected
-}
-
 /// Does `expected` appear in any cell of the result?
 ///
 /// A `value` case asks whether the agent got a number right, not whether it

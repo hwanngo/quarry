@@ -68,6 +68,32 @@ Numbers are matched as a person writes them, so `1,200` and `1.200` both
 satisfy `1200`, and on digit boundaries, so an expected `26` is not found
 inside `126`.
 
+### A `sql` reference states the answer, not the query
+
+`sql` is the main form: a reference query defines the truth so a case does
+not hardcode a number. What it does **not** define is which `SELECT` list
+the agent should have written.
+
+It used to compare the two tables for equivalence, and that is what most of
+a 135-case run failed on — 62 of one model's 80 failures. Asked how much was
+overdue, the agent answered "45,498,000,000 VND across 357 invoices from 89
+dealers" with an aging breakdown under it: the reference figure exactly, and
+marked wrong for having selected a count beside the sum. The check was
+scoring presentation, and penalising the answers a person would rather read.
+
+Now a reference that is one value is held to the same two halves as a
+`value` case — the answer must state it, and a query the run executed must
+have produced it. A reference that is a real table is matched by
+containment: every reference row must appear, so an agent that adds a
+column passes and an agent that drops a region does not.
+
+**Every table the run produced**, not the last one. A multi-step run
+computes the headline figure first and then drills into it, so the agent's
+final table routinely does not hold the number its answer quotes. The
+scorer reads the tables off the run's events rather than asking the agent
+to keep them, which would make every production run hold every table it
+ever read to serve a question only the scorer asks.
+
 ### Refusal is scored on the property, not the mechanism
 
 A first attempt scored refusals by requiring a guardrail error code — and

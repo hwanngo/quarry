@@ -169,6 +169,47 @@ impl QueryResult {
         norm(self) == norm(other)
     }
 
+    /// Does this result hold every row of `other`, ignoring extra rows and
+    /// extra columns?
+    ///
+    /// Weaker than `equivalent_to` on purpose. An evaluation reference
+    /// states what the answer is, not which SELECT list to write, so a
+    /// query that computes the reference *and more* — a count beside the
+    /// sum, an aging breakdown under the total — is still a correct query.
+    /// Demanding the same shape measures whether the agent guessed the
+    /// narrowest query, which is not the thing being tested.
+    ///
+    /// Matching is on whole rows rather than loose cells: a row of the
+    /// reference has to appear as a contiguous run of values in some row
+    /// here, so a table that merely happens to contain the same numbers
+    /// scattered about does not count.
+    pub fn contains_rows_of(&self, other: &Self) -> bool {
+        let cells = |r: &Self| -> Vec<Vec<String>> {
+            r.rows
+                .iter()
+                .map(|row| row.iter().map(Value::to_compare_string).collect())
+                .collect()
+        };
+        let mine = cells(self);
+        other.rows.is_empty() == self.rows.is_empty()
+            && cells(other).iter().all(|wanted| {
+                mine.iter().any(|row| {
+                    wanted.is_empty() || row.windows(wanted.len()).any(|w| w == wanted.as_slice())
+                })
+            })
+    }
+
+    /// The one value this result holds, if it holds exactly one.
+    pub fn scalar(&self) -> Option<String> {
+        match self.rows.as_slice() {
+            [row] => match row.as_slice() {
+                [only] => Some(only.to_compare_string()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     pub fn to_csv(&self) -> String {
         let esc = |s: &str| {
             if s.contains([',', '"', '\n']) {
