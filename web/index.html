@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Quarry</title>
+    <meta name="description" content="Ask your business data a question." />
+    <!-- Dark by default, applied before first paint so there is no white
+         flash on a tool people use in a dim room. -->
+    <script>
+      try {
+        var saved = localStorage.getItem('quarry.theme')
+        if (saved === 'light') document.documentElement.classList.remove('dark')
+      } catch (_) {}
+      try {
+        var loc = localStorage.getItem('quarry.locale')
+        if (loc) document.documentElement.lang = loc
+      } catch (_) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

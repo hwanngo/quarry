@@ -1,0 +1,5 @@
+allowBuilds:
+  esbuild: true
+# esbuild ships a prebuilt binary and needs its install script to place it;
+# Vite does not start without it. pnpm 12 reads this allowlist from here
+# rather than from .npmrc.
