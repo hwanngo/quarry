@@ -235,6 +235,11 @@ export const enUS: Dictionary = {
     PROVIDER_BAD_RESPONSE: 'The model sent something we could not read.',
     CONTEXT_WINDOW_EXCEEDED: 'The question and schema are too large for this model.',
     TOKEN_BUDGET_EXCEEDED: 'This question used its whole budget before finishing.',
+    // Names the likely cause, because the person who sees this is often the
+    // one who can change it. A reasoning model can spend its whole output
+    // allowance thinking and never start the answer.
+    MODEL_SAID_NOTHING:
+      'The model stopped without answering. If this keeps happening, its output limit is probably too low.',
     SQL_PARSE_FAILED: 'The query is not valid {dialect}.',
     SQL_MULTIPLE_STATEMENTS: 'Only one statement at a time.',
     SQL_WRITE_BLOCKED: 'Quarry reads data; it does not change it. {statement} was refused.',

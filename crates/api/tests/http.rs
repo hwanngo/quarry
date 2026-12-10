@@ -873,3 +873,63 @@ async fn usage_reports_a_real_cost_once_there_are_runs() {
         "the run detail must show the cost too: {detail}"
     );
 }
+
+#[tokio::test]
+async fn an_error_reaches_the_client_with_the_parameters_its_sentence_needs() {
+    // The backend never writes a user-facing sentence: it sends a stable code
+    // and the values that fill it, and the frontend holds the wording in both
+    // languages. That arrangement was broken at its last step — the agent's
+    // events and the stored run carried the code and dropped the parameters,
+    // so the UI had "Table {table} is not allowed" and nothing to put in it.
+    //
+    // Live and historical both, because one renderer draws both traces.
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    let token = s.register(&email("params")).await;
+    let source_id = s.add_source(&token).await;
+
+    // A table that exists in neither the allowlist nor the dataset, so the
+    // guardrails refuse it with a code that has something to say.
+    s.mock.script_always(MockReply::tool(
+        "run_sql",
+        json!({"sql": "SELECT * FROM payroll"}),
+    ));
+    let events = s.ask(&token, &source_id, "what is in payroll?").await;
+
+    let failed = events
+        .iter()
+        .find(|(name, _)| name == "tool_failed")
+        .map(|(_, data)| data.clone())
+        .expect("a tool_failed event");
+    assert_eq!(failed["code"], "SQL_TABLE_NOT_ALLOWED", "{failed}");
+    let params = failed["params"]
+        .as_object()
+        .expect("the live event carries params");
+    assert_eq!(
+        params.get("table").and_then(|v| v.as_str()),
+        Some("payroll"),
+        "the parameter the sentence needs: {failed}"
+    );
+
+    // And the same thing after the fact, from the database.
+    let run_id = events[0].1["run_id"].as_str().expect("run id").to_string();
+    for _ in 0..60 {
+        let (status, body) = s.get(&format!("/api/runs/{run_id}"), Some(&token)).await;
+        if status == 200 && body["status"] != "running" {
+            let step = body["steps"]
+                .as_array()
+                .expect("steps")
+                .iter()
+                .find(|s| s["error_code"] == "SQL_TABLE_NOT_ALLOWED")
+                .unwrap_or_else(|| panic!("a failed step in the stored trace: {body}"));
+            assert_eq!(
+                step["error_params"]["table"].as_str(),
+                Some("payroll"),
+                "the stored step must carry them too: {step}"
+            );
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+    }
+    panic!("the run never finished");
+}

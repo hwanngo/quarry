@@ -76,6 +76,7 @@ mod tests {
                 seq: 1,
                 tool: "run_sql".into(),
                 code: quarry_core::ErrorCode::QueryFailed,
+                params: Default::default(),
                 detail: None,
             },
         ];

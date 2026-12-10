@@ -180,6 +180,7 @@ impl Agent {
                     latency_ms: started.elapsed().as_millis() as u64,
                     model: String::new(),
                     error_code: Some(e.code),
+                    error_params: e.params.clone(),
                     error_detail: e.detail.clone(),
                 };
                 let _ = events.send(AgentEvent::Finished(outcome.clone())).await;
@@ -366,6 +367,25 @@ impl Agent {
 
             let calls = response.tool_calls.clone();
             if calls.is_empty() || response.finish_reason != FinishReason::ToolUse {
+                // A model that stopped with no text and no tool call, on the
+                // first step, produced nothing. Reporting that as a success
+                // with an empty answer hides the cause and hands the UI a
+                // blank card.
+                //
+                // Seen twelve times in one evaluation run against a
+                // reasoning model: its prose goes in `reasoning_content`, and
+                // the whole output budget was spent there before any reached
+                // `content`. `Length` says exactly that, and raising
+                // `max_output_tokens` is the fix — which a caller can only
+                // act on if they are told.
+                if text.is_empty() && answer.is_empty() {
+                    return Err(err!(
+                        ModelSaidNothing,
+                        model = model.clone(),
+                        finish_reason = format!("{:?}", response.finish_reason),
+                        tokens_out = response.usage.tokens_out.to_string()
+                    ));
+                }
                 // The model answered.
                 answer = if text.is_empty() { answer } else { text };
                 return Ok(self
@@ -486,6 +506,7 @@ impl Agent {
                                 seq,
                                 tool: call.name.clone(),
                                 code: e.code,
+                                params: e.params.clone(),
                                 detail: e.detail.clone(),
                             })
                             .await;
@@ -544,6 +565,7 @@ impl Agent {
             latency_ms: started.elapsed().as_millis() as u64,
             model,
             error_code: error.as_ref().map(|e| e.code),
+            error_params: error.as_ref().map(|e| e.params.clone()).unwrap_or_default(),
             error_detail: error.and_then(|e| e.detail),
         }
     }

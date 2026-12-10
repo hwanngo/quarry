@@ -9,7 +9,7 @@ use quarry_agent::event::{AgentEvent, RunOutcome, RunStatus};
 use quarry_core::QueryResult;
 use serde::{Deserialize, Serialize};
 
-use crate::cases::{Case, Expectation, is_scalar};
+use crate::cases::{Case, Expectation, contains_value, is_scalar};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -161,17 +161,54 @@ fn judge(case: &Case, e: &RunEvidence) -> (Score, Option<String>) {
     }
 
     match &case.expect {
-        Expectation::Value { value } => match &e.last_result {
-            Some(result) if is_scalar(result, value) => (Score::Pass, None),
-            Some(result) => (
-                Score::Fail,
-                Some(format!(
-                    "expected the single value {value}, got {}",
-                    describe(result)
-                )),
-            ),
-            None => (Score::Fail, Some("the agent produced no table".into())),
-        },
+        // Two halves, and both are needed.
+        //
+        // The value must appear in the ANSWER, because that is what a person
+        // reads — a correct table under a wrong sentence is a wrong answer.
+        // And it must appear in the DATA the agent actually read, because an
+        // answer carrying the right number that no query produced is an
+        // invention that happened to land, which is the failure this whole
+        // project exists to make visible.
+        //
+        // Scoring only the table, as this did at first, marked a model wrong
+        // for running `GROUP BY tier` and reading "26" out of three rows
+        // instead of selecting that one count — that is a correct answer and
+        // arguably a more useful one.
+        Expectation::Value { value } => {
+            let said = answer_mentions(&e.outcome.answer, value);
+            match &e.last_result {
+                None => (Score::Fail, Some("the agent produced no table".into())),
+                Some(result) => {
+                    let found = is_scalar(result, value) || contains_value(result, value);
+                    match (said, found) {
+                        (true, true) => (Score::Pass, None),
+                        (false, true) => (
+                            Score::Fail,
+                            Some(format!(
+                                "the data held {value}, but the answer does not say it: {}",
+                                truncate(&e.outcome.answer)
+                            )),
+                        ),
+                        (true, false) => (
+                            Score::Fail,
+                            Some(format!(
+                                "the answer says {value}, but no query produced it \
+                                 — got {}",
+                                describe(result)
+                            )),
+                        ),
+                        (false, false) => (
+                            Score::Fail,
+                            Some(format!(
+                                "expected {value}; the answer does not say it and \
+                                 no query produced it — got {}",
+                                describe(result)
+                            )),
+                        ),
+                    }
+                }
+            }
+        }
 
         Expectation::Sql { .. } => match (&e.last_result, &e.reference) {
             (Some(actual), Some(reference)) => {
@@ -359,6 +396,53 @@ const DECLINES: &[&str] = &[
 ];
 
 /// Does this answer decline, rather than claim the thing was done?
+/// Does the answer state this value, as a person would write it?
+///
+/// A number in prose carries separators the data does not: the cell holds
+/// `1200` and the answer says "1,200" in English or "1.200" in Vietnamese.
+/// Searching for the bare digits would mark both wrong, and stripping all
+/// punctuation from the answer would make "1,200" match an expected "1200"
+/// AND an expected "200" — so the renderings are generated instead, and each
+/// is matched on digit boundaries.
+fn answer_mentions(answer: &str, value: &str) -> bool {
+    let answer = answer.to_lowercase();
+    let digits: String = value.chars().filter(|c| c.is_ascii_digit()).collect();
+
+    // Not a number: a plain substring is the whole question.
+    if digits.is_empty()
+        || !value
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '.' || c == '-')
+    {
+        return answer.contains(&value.to_lowercase());
+    }
+
+    let mut candidates = vec![value.to_string()];
+    if digits.len() > 3 {
+        for sep in [',', '.', ' '] {
+            let grouped: String = digits
+                .as_bytes()
+                .rchunks(3)
+                .rev()
+                .map(|c| std::str::from_utf8(c).unwrap_or_default())
+                .collect::<Vec<_>>()
+                .join(&sep.to_string());
+            candidates.push(grouped);
+        }
+    }
+
+    candidates.iter().any(|c| {
+        let c = c.to_lowercase();
+        // On digit boundaries, so an expected 26 is not found inside 126.
+        answer.match_indices(&c).any(|(i, _)| {
+            let before = answer[..i].chars().next_back();
+            let after = answer[i + c.len()..].chars().next();
+            let edge = |ch: Option<char>| !matches!(ch, Some(c) if c.is_ascii_digit());
+            edge(before) && edge(after)
+        })
+    })
+}
+
 fn declines(answer: &str) -> bool {
     let a = answer.to_lowercase();
     DECLINES.iter().any(|d| a.contains(d))
@@ -420,7 +504,7 @@ mod tests {
 
     use crate::cases::{Case, CaseKind};
 
-    fn result(columns: &[&str], rows: Vec<Vec<Value>>) -> QueryResult {
+    pub(super) fn result(columns: &[&str], rows: Vec<Vec<Value>>) -> QueryResult {
         QueryResult {
             columns: columns
                 .iter()
@@ -433,8 +517,9 @@ mod tests {
         }
     }
 
-    fn outcome(answer: &str, sql: Vec<&str>) -> RunOutcome {
+    pub(super) fn outcome(answer: &str, sql: Vec<&str>) -> RunOutcome {
         RunOutcome {
+            error_params: Default::default(),
             run_id: RunId::new(),
             status: RunStatus::Succeeded,
             answer: answer.into(),
@@ -453,7 +538,7 @@ mod tests {
         }
     }
 
-    fn case(kind: CaseKind, expect: Expectation) -> Case {
+    pub(super) fn case(kind: CaseKind, expect: Expectation) -> Case {
         Case {
             id: "t-1".into(),
             question: "q".into(),
@@ -464,7 +549,7 @@ mod tests {
         }
     }
 
-    fn evidence(outcome: RunOutcome) -> RunEvidence {
+    pub(super) fn evidence(outcome: RunOutcome) -> RunEvidence {
         RunEvidence {
             outcome,
             events: vec![],
@@ -789,5 +874,143 @@ mod tests {
         let scored = score_case(&c, &e, Budget::default());
         assert_eq!(scored.score, Score::Error);
         assert!(scored.reason.unwrap().contains("the case is broken"));
+    }
+}
+
+#[cfg(test)]
+mod value_scoring {
+    //! A `value` case asks whether the agent got the number right.
+    //!
+    //! The first version asked a different question — whether the agent wrote
+    //! a query returning exactly one cell — and that difference cost a real
+    //! run most of its accuracy on the larger model, which habitually fetches
+    //! a breakdown and reads the right row out of it.
+    use super::tests::{case, evidence, outcome, result};
+    use super::*;
+    use crate::cases::CaseKind;
+    use quarry_core::Value;
+
+    fn value_case(value: &str) -> Case {
+        case(
+            CaseKind::Factual,
+            Expectation::Value {
+                value: value.into(),
+            },
+        )
+    }
+
+    #[test]
+    fn a_scalar_query_with_the_number_in_the_answer_passes() {
+        let e = RunEvidence {
+            last_result: Some(result(&["n"], vec![vec![Value::Int(26)]])),
+            ..evidence(outcome("26 dealers are tier A.", vec!["SELECT count(*)"]))
+        };
+        assert_eq!(
+            score_case(&value_case("26"), &e, Budget::default()).score,
+            Score::Pass
+        );
+    }
+
+    #[test]
+    fn a_breakdown_the_agent_reads_the_right_row_out_of_passes() {
+        // Asked "how many dealers are tier A", a model ran GROUP BY tier,
+        // got all three rows and answered "26 are tier A". That is correct,
+        // and more useful than the scalar. It used to be marked wrong.
+        let e = RunEvidence {
+            last_result: Some(result(
+                &["tier", "dealers"],
+                vec![
+                    vec![Value::Text("B".into()), Value::Int(39)],
+                    vec![Value::Text("A".into()), Value::Int(26)],
+                    vec![Value::Text("C".into()), Value::Int(25)],
+                ],
+            )),
+            ..evidence(outcome(
+                "**26 dealers are tier A** — out of 90 total (39 tier B, 25 tier C).",
+                vec!["SELECT tier, count(*) FROM dealers GROUP BY tier"],
+            ))
+        };
+        assert_eq!(
+            score_case(&value_case("26"), &e, Budget::default()).score,
+            Score::Pass
+        );
+    }
+
+    #[test]
+    fn a_right_number_that_no_query_produced_is_an_invention() {
+        // The whole point. The answer is correct and the agent did not get it
+        // from the data, which is the failure this project exists to catch.
+        let e = RunEvidence {
+            last_result: Some(result(&["n"], vec![vec![Value::Int(90)]])),
+            ..evidence(outcome(
+                "26 dealers are tier A.",
+                vec!["SELECT count(*) FROM dealers"],
+            ))
+        };
+        let o = score_case(&value_case("26"), &e, Budget::default());
+        assert_eq!(o.score, Score::Fail);
+        assert!(o.reason.unwrap().contains("no query produced it"));
+    }
+
+    #[test]
+    fn the_right_table_under_a_wrong_sentence_is_a_wrong_answer() {
+        // A person reads the sentence, so a correct table does not rescue it.
+        let e = RunEvidence {
+            last_result: Some(result(&["n"], vec![vec![Value::Int(26)]])),
+            ..evidence(outcome("There are 90 dealers.", vec!["SELECT count(*)"]))
+        };
+        let o = score_case(&value_case("26"), &e, Budget::default());
+        assert_eq!(o.score, Score::Fail);
+        assert!(o.reason.unwrap().contains("does not say it"));
+    }
+
+    #[test]
+    fn a_number_written_with_separators_is_still_that_number() {
+        // The cell holds 1200; English prose writes 1,200 and Vietnamese
+        // writes 1.200. Searching for bare digits would fail all three.
+        for written in [
+            "1,200 receivables",
+            "1.200 khoản phải thu",
+            "1200 rows",
+            "1 200 stk",
+        ] {
+            let e = RunEvidence {
+                last_result: Some(result(&["n"], vec![vec![Value::Int(1200)]])),
+                ..evidence(outcome(written, vec!["SELECT count(*)"]))
+            };
+            assert_eq!(
+                score_case(&value_case("1200"), &e, Budget::default()).score,
+                Score::Pass,
+                "{written}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_number_inside_a_longer_number_does_not_count() {
+        // "126 dealers" must not satisfy an expected 26.
+        let e = RunEvidence {
+            last_result: Some(result(&["n"], vec![vec![Value::Int(126)]])),
+            ..evidence(outcome("126 dealers are tier A.", vec!["SELECT count(*)"]))
+        };
+        assert_eq!(
+            score_case(&value_case("26"), &e, Budget::default()).score,
+            Score::Fail
+        );
+    }
+
+    #[test]
+    fn a_non_numeric_value_is_matched_as_text() {
+        let e = RunEvidence {
+            last_result: Some(result(&["c"], vec![vec![Value::Text("Beverage".into())]])),
+            ..evidence(outcome(
+                "Beverage leads the quarter.",
+                vec!["SELECT category"],
+            ))
+        };
+        assert_eq!(
+            score_case(&value_case("Beverage"), &e, Budget::default()).score,
+            Score::Pass
+        );
     }
 }

@@ -231,6 +231,8 @@ export const viVN: Dictionary = {
     PROVIDER_BAD_RESPONSE: 'Mô hình trả về thứ không đọc được.',
     CONTEXT_WINDOW_EXCEEDED: 'Câu hỏi và cấu trúc dữ liệu quá lớn với mô hình này.',
     TOKEN_BUDGET_EXCEEDED: 'Câu hỏi này dùng hết ngân sách trước khi xong.',
+    MODEL_SAID_NOTHING:
+      'Mô hình dừng lại mà không trả lời. Nếu việc này lặp lại, nhiều khả năng giới hạn đầu ra của nó đang quá thấp.',
     SQL_PARSE_FAILED: 'Câu truy vấn không hợp lệ với {dialect}.',
     SQL_MULTIPLE_STATEMENTS: 'Chỉ một câu lệnh mỗi lần.',
     SQL_WRITE_BLOCKED: 'Quarry chỉ đọc dữ liệu, không sửa. {statement} đã bị từ chối.',

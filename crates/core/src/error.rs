@@ -26,6 +26,13 @@ pub enum ErrorCode {
     ProviderBadResponse,
     ContextWindowExceeded,
     TokenBudgetExceeded,
+    /// The model stopped without text and without calling a tool.
+    ///
+    /// Usually the output budget running out before any prose was produced —
+    /// on a reasoning model, spent inside the reasoning, which never reaches
+    /// `content`. Distinct from a bad response because the reply was
+    /// well-formed; it just said nothing.
+    ModelSaidNothing,
 
     // --- sql guardrails ---
     SqlParseFailed,
@@ -112,7 +119,7 @@ impl ErrorCode {
             ContextWindowExceeded => 413,
             // We are the client of the model; a bad reply from it is a
             // gateway error, not ours.
-            ProviderBadResponse => 502,
+            ProviderBadResponse | ModelSaidNothing => 502,
             SqlTimeout | WallClockExceeded => 504,
             ProviderUnavailable | SourceUnreachable | SourceAuthFailed => 502,
             _ => 500,

@@ -156,7 +156,12 @@ export function rowsFromSteps(
         key,
         icon: <AlertCircle aria-hidden />,
         title: fill((d) => d.trace.toolFailed, { tool: step.tool ?? step.kind }),
-        detail: te({ code: step.error_code }),
+        // With the parameters, so the history screen shows the same
+        // sentence the live trace did rather than its placeholders.
+        detail: te({
+          code: step.error_code,
+          ...(step.error_params ? { params: step.error_params } : {}),
+        }),
         tone: 'destructive' as const,
       }
     }

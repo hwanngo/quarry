@@ -593,3 +593,41 @@ async fn a_provider_that_accepts_the_connection_and_goes_quiet_still_ends_the_ru
         "the run must report an outcome: {events:?}"
     );
 }
+
+#[tokio::test]
+async fn a_model_that_says_nothing_fails_the_run_instead_of_answering_blank() {
+    // Seen twelve times in one evaluation run. A reasoning model puts its
+    // prose in `reasoning_content` and can spend the whole output budget
+    // there, so `content` arrives empty with finish_reason "length". The run
+    // used to report Succeeded with an empty answer: a blank card in the UI,
+    // and a silent wrong answer in the eval, with nothing naming the cause.
+    let mock = MockModelServer::start().await;
+    mock.script_always(MockReply::text(""));
+    let (agent, _) = agent(&mock, AgentConfig::default()).await;
+
+    let (events, outcome) = run(&agent, request("How many orders are there?").await).await;
+
+    assert_eq!(outcome.error_code, Some(ErrorCode::ModelSaidNothing));
+    assert!(
+        !outcome.status.is_answer(),
+        "an empty answer is not an answer"
+    );
+
+    // The caller is told which model and why, because the fix — raise
+    // max_output_tokens for that model — needs both. In `params`, not in
+    // `detail`: the frontend builds the sentence and needs the values, while
+    // `detail` is technical text it never shows as the error.
+    let params = &outcome.error_params;
+    assert_eq!(
+        params.get("model").map(String::as_str),
+        Some("fast"),
+        "{params:?}"
+    );
+    assert!(params.contains_key("finish_reason"), "{params:?}");
+
+    assert_eq!(
+        events.last().map(event_kind),
+        Some("finished"),
+        "the run still reports an outcome"
+    );
+}

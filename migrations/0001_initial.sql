@@ -176,7 +176,10 @@ CREATE TABLE agent_steps (
     tool         text,
     input        jsonb,
     output       jsonb,
+    -- Same arrangement as agent_runs: a stable code plus its parameters, so
+    -- the history screen can build the same sentence the live trace did.
     error_code   text,
+    error_params jsonb,
     error_detail text,
     tokens_in    bigint    NOT NULL DEFAULT 0,
     tokens_out   bigint    NOT NULL DEFAULT 0,

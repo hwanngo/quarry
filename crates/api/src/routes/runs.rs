@@ -326,7 +326,11 @@ async fn persist(state: AppState, mut rx: mpsc::Receiver<AgentEvent>) {
                 .await;
             }
             AgentEvent::ToolFailed {
-                tool, code, detail, ..
+                tool,
+                code,
+                params,
+                detail,
+                ..
             } => {
                 let Some(id) = run_id else { continue };
                 seq += 1;
@@ -338,7 +342,11 @@ async fn persist(state: AppState, mut rx: mpsc::Receiver<AgentEvent>) {
                     Some(tool),
                     None,
                     None,
-                    Some((*code, detail.clone())),
+                    Some(StepError {
+                        code: *code,
+                        params: params.clone(),
+                        detail: detail.clone(),
+                    }),
                     0,
                 )
                 .await;
@@ -411,6 +419,20 @@ async fn persist(state: AppState, mut rx: mpsc::Receiver<AgentEvent>) {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// A step's failure: the stable code, its parameters and the technical text.
+///
+/// Carried together because the frontend builds the sentence from the first
+/// two and shows the third only in the trace. Dropping the parameters here
+/// is how the history screen ends up printing "Table {table} is not allowed"
+/// with the braces still in it.
+struct StepError {
+    code: ErrorCode,
+    params: std::collections::BTreeMap<String, String>,
+    detail: Option<String>,
+}
+
+#[allow(clippy::too_many_arguments)] // The columns of one row; grouping
+// them into a struct would only move the same list somewhere else.
 async fn insert_step(
     state: &AppState,
     run_id: RunId,
@@ -419,15 +441,16 @@ async fn insert_step(
     tool: Option<&String>,
     input: Option<serde_json::Value>,
     output: Option<serde_json::Value>,
-    error: Option<(ErrorCode, Option<String>)>,
+    error: Option<StepError>,
     duration_ms: u64,
 ) {
     // A failed write here must not take the run down: the user's answer
     // matters more than the trace.
     let res = sqlx::query(
         "INSERT INTO agent_steps \
-           (id, run_id, seq, kind, tool, input, output, error_code, error_detail, duration_ms) \
-         VALUES ($1,$2,$3,$4::step_kind,$5,$6,$7,$8,$9,$10)",
+           (id, run_id, seq, kind, tool, input, output, error_code, error_params, \
+            error_detail, duration_ms) \
+         VALUES ($1,$2,$3,$4::step_kind,$5,$6,$7,$8,$9,$10,$11)",
     )
     .bind(uuid::Uuid::now_v7())
     .bind(run_id.as_uuid())
@@ -436,8 +459,14 @@ async fn insert_step(
     .bind(tool)
     .bind(input)
     .bind(output)
-    .bind(error.as_ref().map(|(c, _)| c.as_str()))
-    .bind(error.and_then(|(_, d)| d))
+    .bind(error.as_ref().map(|e| e.code.as_str()))
+    .bind(
+        error
+            .as_ref()
+            .filter(|e| !e.params.is_empty())
+            .and_then(|e| serde_json::to_value(&e.params).ok()),
+    )
+    .bind(error.and_then(|e| e.detail))
     .bind(duration_ms as i64)
     .execute(&state.db)
     .await;
@@ -471,6 +500,11 @@ async fn finish_run(state: &AppState, outcome: &RunOutcome, streamed: &str) {
     .bind(outcome.latency_ms as i64)
     .bind(&outcome.model)
     .bind(outcome.error_code.map(|c| c.as_str()))
+    .bind(
+        (!outcome.error_params.is_empty())
+            .then(|| serde_json::to_value(&outcome.error_params).ok())
+            .flatten(),
+    )
     .bind(&outcome.error_detail)
     .execute(&state.db)
     .await;
@@ -513,6 +547,10 @@ pub struct RunDetail {
     pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_code: Option<String>,
+    /// The code's parameters, so the client builds its own sentence — the
+    /// same one the live trace showed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_params: Option<serde_json::Value>,
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -526,6 +564,10 @@ pub struct StepDetail {
     pub output: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_code: Option<String>,
+    /// See `RunDetail::error_params`. One renderer draws the live trace and
+    /// this one, so both need the same material.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_params: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_detail: Option<String>,
     pub duration_ms: i64,
@@ -621,7 +663,7 @@ pub async fn detail(
         "SELECT id, question, answer, status::text AS status, locale, sql_executed, \
                 tokens_in, tokens_out, tokens_cached, cost_usd::float8 AS cost_usd, \
                 latency_ms, model, \
-                error_code, error_detail, created_at \
+                error_code, error_params, error_detail, created_at \
            FROM agent_runs WHERE id = $1 AND workspace_id = $2",
     )
     .bind(id)
@@ -631,7 +673,8 @@ pub async fn detail(
     .ok_or_else(|| ApiError(QuarryError::new(ErrorCode::NotFound)))?;
 
     let steps = sqlx::query(
-        "SELECT seq, kind::text AS kind, tool, output, error_code, error_detail, duration_ms \
+        "SELECT seq, kind::text AS kind, tool, output, error_code, error_params, \
+                error_detail, duration_ms \
            FROM agent_steps WHERE run_id = $1 ORDER BY seq",
     )
     .bind(id)
@@ -658,6 +701,7 @@ pub async fn detail(
                     tool: s.try_get("tool").ok().flatten(),
                     output: s.try_get("output").ok().flatten(),
                     error_code: s.try_get("error_code").ok().flatten(),
+                    error_params: s.try_get("error_params").ok().flatten(),
                     error_detail: s.try_get("error_detail").ok().flatten(),
                     duration_ms: s.try_get("duration_ms")?,
                 })
@@ -678,6 +722,7 @@ pub async fn detail(
             .ok()
             .filter(|s| !s.is_empty()),
         error_code: row.try_get("error_code").ok().flatten(),
+        error_params: row.try_get("error_params").ok().flatten(),
         created_at: row.try_get("created_at")?,
     }))
 }

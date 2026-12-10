@@ -107,6 +107,7 @@ export interface StepRecord {
   input?: unknown
   output?: unknown
   error_code?: ErrorCode
+  error_params?: Record<string, string>
   error_detail?: string
   duration_ms: number
 }
@@ -124,6 +125,7 @@ export interface Run {
   latency_ms: number
   model?: string
   error_code?: ErrorCode
+  error_params?: Record<string, string>
   created_at: string
 }
 
@@ -151,6 +153,7 @@ export interface PendingAction {
   decided_by?: string
   decided_at?: string
   error_code?: ErrorCode
+  error_params?: Record<string, string>
   result?: string
 }
 

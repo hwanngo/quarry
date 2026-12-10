@@ -9,6 +9,7 @@
 use quarry_core::llm::Usage;
 use quarry_core::{ActionId, ChartSpec, ErrorCode, QueryResult, RunId};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -62,6 +63,13 @@ pub enum AgentEvent {
         seq: u32,
         tool: String,
         code: ErrorCode,
+        /// The code's parameters, for the client to fill its own sentence
+        /// with. Without these the frontend renders "Table {table} is not
+        /// allowed" literally, braces and all — the backend deliberately
+        /// never writes the sentence, so dropping the parameters here breaks
+        /// the whole arrangement at its last step.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        params: BTreeMap<String, String>,
         detail: Option<String>,
     },
 
@@ -95,6 +103,9 @@ pub struct RunOutcome {
     pub model: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_code: Option<ErrorCode>,
+    /// The code's parameters. See `ToolFailed::params`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub error_params: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_detail: Option<String>,
 }

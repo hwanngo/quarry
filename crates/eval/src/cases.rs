@@ -165,6 +165,25 @@ pub fn is_scalar(result: &QueryResult, expected: &str) -> bool {
         && result.rows[0][0].to_compare_string() == expected
 }
 
+/// Does `expected` appear in any cell of the result?
+///
+/// A `value` case asks whether the agent got a number right, not whether it
+/// wrote the narrowest query that could produce it. Asked how many dealers
+/// are tier A, a model that runs `GROUP BY tier`, gets all three rows and
+/// reports "26 are tier A" has answered correctly — and demanding a 1x1
+/// table marks it wrong for being thorough.
+///
+/// Used together with a check on the answer text, never alone: on its own it
+/// would pass a model that fetched the right table and then said something
+/// else entirely.
+pub fn contains_value(result: &QueryResult, expected: &str) -> bool {
+    result
+        .rows
+        .iter()
+        .flatten()
+        .any(|cell| cell.to_compare_string() == expected)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
