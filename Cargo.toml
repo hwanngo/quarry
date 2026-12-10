@@ -88,8 +88,10 @@ unicode-width = "0.2"
 
 # --- test ---
 insta = { version = "1", features = ["json", "yaml", "redactions"] }
-testcontainers = "0.28"
-testcontainers-modules = { version = "0.14", features = ["postgres"] }
+# Database integration tests take QUARRY_TEST_DATABASE_URL and skip without
+# it, rather than driving Docker from inside the test process. CI supplies a
+# Postgres service container, which is one moving part instead of three, and
+# the same variable points the tests at a local container during development.
 wiremock = "0.6"
 tempfile = "3"
 

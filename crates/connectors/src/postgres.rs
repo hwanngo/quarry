@@ -290,6 +290,12 @@ impl Connector for PostgresConnector {
                             .try_get::<Option<String>, _>("table_comment")
                             .ok()
                             .flatten(),
+                        // `reltuples` is -1 until ANALYZE has run on the
+                        // table. Reporting None then is the honest answer:
+                        // Quarry holds a read-only role and will not run
+                        // ANALYZE on a customer's database, and a fabricated
+                        // 0 in the prompt would tell the model the table is
+                        // empty.
                         approx_rows: row
                             .try_get::<Option<i64>, _>("approx_rows")
                             .ok()

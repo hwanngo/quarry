@@ -105,9 +105,14 @@ def retail(out: Path):
                 "" if oid % 97 else None,        # a few NULL statuses
             ])
             oid += 1
-    # Two genuine duplicates, so "count distinct vs count" matters.
-    orders.append(list(orders[10]))
-    orders.append(list(orders[11]))
+    # Two orders entered twice: same customer, product, quantity and
+    # timestamp, but a fresh order_id — which is what a real double entry
+    # looks like, and what makes "count vs count distinct" a real question.
+    for src in (10, 11):
+        dup = list(orders[src])
+        dup[0] = oid
+        oid += 1
+        orders.append(dup)
     w(out / "orders.csv",
       ["order_id", "customer_id", "product_id", "quantity", "unit_price_vnd",
        "discount_rate", "total_vnd", "channel", "created_at", "status"],

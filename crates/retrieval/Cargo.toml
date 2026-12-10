@@ -1,7 +1,29 @@
 [package]
 name = "quarry-retrieval"
+description = "Schema retrieval: index tables and columns, find the relevant ones for a question"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
 
 [dependencies]
+quarry-core.workspace = true
+sqlx.workspace = true
+pgvector.workspace = true
+tokio = { workspace = true }
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+once_cell.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true }
+quarry-llm = { workspace = true, features = ["mock"] }
+quarry-connectors.workspace = true

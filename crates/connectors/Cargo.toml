@@ -37,5 +37,7 @@ tempfile.workspace = true
 duckdb = { workspace = true, features = ["bundled"], optional = true }
 
 [dev-dependencies]
+tokio = { workspace = true }
 tempfile.workspace = true
 wiremock.workspace = true
+sqlx = { workspace = true, features = ["migrate"] }
