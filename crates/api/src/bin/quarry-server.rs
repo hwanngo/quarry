@@ -37,6 +37,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     sqlx::migrate!("../../migrations").run(&state.db).await?;
     tracing::info!("migrations are up to date");
 
+    // The rate limiter keeps a cell per user id it has seen. Sweeping it is
+    // what makes that bounded over a server's whole life rather than over a
+    // deployment's. Here and not in `AppState::new`, so a test building a
+    // state does not leave a timer behind.
+    {
+        let limiter = state.limiter.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(300));
+            loop {
+                tick.tick().await;
+                limiter.shrink();
+            }
+        });
+    }
+
     // Serves the built frontend when it is there, which is how the Docker
     // image ships: one process, one port, and no reverse proxy to configure
     // for an on-premise install.

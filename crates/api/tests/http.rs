@@ -1140,3 +1140,149 @@ async fn a_write_to_a_destination_nobody_allowlisted_never_reaches_a_person() {
     let (_, outputs) = s.get("/api/outputs", Some(&token)).await;
     assert_eq!(outputs.as_array().map(Vec::len), Some(0), "{outputs}");
 }
+
+// ---- the three controls that used to be configuration only ----
+
+#[tokio::test]
+async fn a_user_over_the_rate_limit_gets_a_429_and_another_user_does_not() {
+    let url = skip_without_db!();
+    // Two requests a minute, so the third is over budget.
+    let s = start_with(&url, |c| c.server.rate_limit_rpm = 2).await;
+    let a = s.register(&email("rl-a")).await;
+    let b = s.register(&email("rl-b")).await;
+
+    for i in 0..2 {
+        let (status, body) = s.get("/api/runs", Some(&a)).await;
+        assert_eq!(status, 200, "request {i}: {body}");
+    }
+    let (status, body) = s.get("/api/runs", Some(&a)).await;
+    assert_eq!(status, 429, "{body}");
+    assert_eq!(body["code"], "RATE_LIMITED", "{body}");
+
+    // Keyed on the user, so one person spending their minute does not
+    // throttle anybody else — the reason it is not keyed on the address.
+    let (status, body) = s.get("/api/runs", Some(&b)).await;
+    assert_eq!(status, 200, "the other user is untouched: {body}");
+}
+
+#[tokio::test]
+async fn the_rate_limit_is_off_at_zero() {
+    let url = skip_without_db!();
+    let s = start_with(&url, |c| c.server.rate_limit_rpm = 0).await;
+    let token = s.register(&email("rl-off")).await;
+    for i in 0..30 {
+        let (status, body) = s.get("/api/runs", Some(&token)).await;
+        assert_eq!(status, 200, "request {i}: {body}");
+    }
+}
+
+#[tokio::test]
+async fn a_workspace_at_its_daily_cap_cannot_ask_another_question() {
+    let url = skip_without_db!();
+    let s = start_with(&url, |c| {
+        c.server.daily_question_cap = 1;
+        // Out of the way, so what is being measured is the daily cap.
+        c.server.rate_limit_rpm = 0;
+    })
+    .await;
+    let token = s.register(&email("cap")).await;
+    let source_id = s.add_source(&token).await;
+    s.mock
+        .script_always(MockReply::text("There are 4,267 orders."));
+
+    s.ask_and_settle(&token, &source_id, "How many orders are there?")
+        .await;
+
+    let (status, body) = s
+        .post(
+            "/api/ask",
+            Some(&token),
+            json!({"source_id": source_id, "question": "And how many customers?"}),
+        )
+        .await;
+    assert_eq!(status, 429, "{body}");
+    assert_eq!(body["code"], "RATE_LIMITED", "{body}");
+    assert_eq!(body["params"]["cap"], "1", "{body}");
+    assert_eq!(body["params"]["window"], "24h", "{body}");
+}
+
+#[tokio::test]
+async fn the_daily_cap_is_off_at_zero_which_is_the_default() {
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    assert_eq!(s.mock.config().server.daily_question_cap, 0);
+    let token = s.register(&email("cap-off")).await;
+    let source_id = s.add_source(&token).await;
+    s.mock.script_always(MockReply::text("4,267."));
+
+    for i in 0..3 {
+        let (status, body) = s
+            .post(
+                "/api/ask",
+                Some(&token),
+                json!({"source_id": source_id, "question": format!("Question {i}?")}),
+            )
+            .await;
+        assert_eq!(status, 200, "question {i}: {body}");
+    }
+}
+
+#[tokio::test]
+async fn with_no_cors_origins_no_site_is_allowed_to_read_a_response() {
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    let r = s
+        .client
+        .get(format!("{}/api/health", s.base))
+        .header("Origin", "https://evil.example")
+        .send()
+        .await
+        .expect("sent");
+    // The request itself is fine — CORS is enforced by the browser, by the
+    // absence of this header. What matters is that it is absent.
+    assert!(
+        r.headers().get("access-control-allow-origin").is_none(),
+        "no origin may be allowed by default: {:?}",
+        r.headers()
+    );
+}
+
+#[tokio::test]
+async fn only_a_named_origin_is_allowed() {
+    let url = skip_without_db!();
+    let s = start_with(&url, |c| {
+        c.server.cors_origins = vec!["https://app.example.com".into()]
+    })
+    .await;
+
+    let allowed = s
+        .client
+        .get(format!("{}/api/health", s.base))
+        .header("Origin", "https://app.example.com")
+        .send()
+        .await
+        .expect("sent");
+    assert_eq!(
+        allowed
+            .headers()
+            .get("access-control-allow-origin")
+            .and_then(|v| v.to_str().ok()),
+        Some("https://app.example.com")
+    );
+
+    let refused = s
+        .client
+        .get(format!("{}/api/health", s.base))
+        .header("Origin", "https://evil.example")
+        .send()
+        .await
+        .expect("sent");
+    assert!(
+        refused
+            .headers()
+            .get("access-control-allow-origin")
+            .is_none(),
+        "an origin nobody named stays out: {:?}",
+        refused.headers()
+    );
+}

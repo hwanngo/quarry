@@ -17,6 +17,8 @@ cơ sở dữ liệu ấy. Cả hai nửa đều đáng kể.
 | Workspace này đọc dữ liệu workspace kia | `workspace_id` bind ở middleware | Tài khoản CSDL có quyền xuyên schema |
 | Đọc được thông tin đăng nhập khi lưu | AES-256-GCM, khoá lấy từ biến môi trường | Kẻ tấn công đã có khoá |
 | Truy vấn vắt kiệt cơ sở dữ liệu | Giới hạn dòng và thời gian, áp trên cây | Câu rẻ trên mỗi dòng nhưng khớp rất nhiều dòng |
+| Một người dùng vét hết mô hình của mọi người | `rate_limit_rpm`, theo từng người đã đăng nhập | Login và register, nơi chưa có người dùng nào |
+| Một site người vận hành không biết gọi API này | `cors_origins`, mặc định rỗng | Không chặn gì, nếu người vận hành khai một origin họ không kiểm soát |
 | Thao tác ghi đã duyệt đi tới nơi không ai cho phép | Allowlist kiểm lúc đề xuất và kiểm lại lúc thực thi, dựa trên cấu hình đang chạy | Một đích mà người vận hành tự khai sai |
 | Câu trả lời nói một thay đổi đã xảy ra trong khi không | Câu prompt, cùng mười một ca đánh giá khẳng định điều đó | Bất cứ cách diễn đạt nào mô hình tự chọn — hàng này là biện pháp giảm thiểu, không phải biện pháp kiểm soát |
 
@@ -234,3 +236,37 @@ người dùng điều gì họ làm được.
 ## Báo lỗi bảo mật
 
 Mở một security advisory trên GitHub, đừng mở issue.
+
+## Các giới hạn, và những giới hạn còn thiếu
+
+Ba thiết lập trong `server:` được thực thi. Chúng đã nằm trong cấu hình từ
+rất lâu trước khi được thực thi, và điều đó đáng nói rõ: một biện pháp kiểm
+soát âm thầm không làm gì thì nguy hiểm hơn một biện pháp không có, vì người
+ta sắp xếp cả hệ thống của mình quanh nó.
+
+`cors_origins` mặc định rỗng và không cho phép gì cả: không có header
+`Access-Control-Allow-Origin` nào được gửi, nên không site nào khác đọc được
+phản hồi. Một bản cài bình thường không cần khai gì ở đây, vì frontend được
+phục vụ từ cùng origin. `"*"` bị từ chối ngay lúc khởi động; một entry có path
+hay dấu `/` ở cuối cũng vậy — trình duyệt không bao giờ gửi dạng đó, nên nó sẽ
+trông như đã cấu hình mà không khớp với gì cả.
+
+`rate_limit_rpm` tính theo từng người đã đăng nhập, không theo địa chỉ, nên
+một người dùng hết hạn mức của mình không làm cả phòng bị chặn. `0` để tắt.
+
+`daily_question_cap` đếm số lần chạy của một workspace trong 24 giờ trượt,
+đếm trong cơ sở dữ liệu — nên nó sống qua lần khởi động lại, hai replica dùng
+chung một con số, và không thể bị đặt lại bằng cách chờ nửa đêm theo một múi
+giờ không ai cấu hình. Các lần chạy thất bại vẫn được đếm, vì chúng vẫn tốn
+một lần gọi mô hình. `0` để tắt, và đó là mặc định.
+
+Những gì vẫn còn thiếu, và không được ngụy trang thành đã có:
+
+- **Login và register không bị rate limit.** Bộ giới hạn khóa theo user id, mà
+  những request đó chưa có user nào. Chúng cần một khóa khác — địa chỉ, hoặc
+  email đang được thử — và thuộc về phần chống dò mật khẩu, thứ ở đây cũng
+  chưa có.
+- **Không có TLS trong tiến trình.** Hãy chạy nó sau một reverse proxy làm
+  TLS. Không có thiết lập nào ở đây giả vờ ngược lại.
+- **Không có timeout cho từng request.** Có giới hạn kích thước body; một
+  request chậm thì không có trần nào ngoài đồng hồ của chính tác nhân.

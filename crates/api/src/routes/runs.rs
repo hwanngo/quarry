@@ -76,6 +76,44 @@ fn d_locale() -> String {
     "en-US".into()
 }
 
+/// Has this workspace used up its day?
+///
+/// `server.daily_question_cap` shipped in the config with the comment "the
+/// public demo sets this" and was read by nothing, so the public demo it
+/// described had no cap. Counted in the database rather than in memory
+/// because a cap that resets when the process restarts is not a cap, and
+/// because two replicas sharing a database have to share the count.
+///
+/// `0` disables it, which is the default. Counted over the last 24 hours
+/// rather than since local midnight: a calendar day needs a timezone nobody
+/// has configured, and a rolling window cannot be reset by waiting for a
+/// clock the operator did not choose.
+async fn daily_cap_allows(state: &AppState, workspace: quarry_core::WorkspaceId) -> ApiResult<()> {
+    let cap = state.config.server.daily_question_cap;
+    if cap == 0 {
+        return Ok(());
+    }
+    // Every run is counted, including the ones that failed. A question that
+    // errored still cost a model call, and making failures free is how a cap
+    // becomes something to game.
+    let used: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM agent_runs \
+          WHERE workspace_id = $1 AND created_at > now() - interval \'24 hours\'",
+    )
+    .bind(workspace.as_uuid())
+    .fetch_one(&state.db)
+    .await?;
+
+    if used >= i64::from(cap) {
+        return Err(ApiError(
+            QuarryError::new(ErrorCode::RateLimited)
+                .param("cap", cap.to_string())
+                .param("window", "24h"),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn ask(
     State(state): State<AppState>,
     identity: Identity,
@@ -86,6 +124,8 @@ pub async fn ask(
             QuarryError::new(ErrorCode::ValidationFailed).param("field", "question"),
         ));
     }
+
+    daily_cap_allows(&state, identity.workspace_id).await?;
 
     let source_id = super::sources::owned_source(&state, &identity, req.source_id).await?;
     let connector = super::sources::open_source(&state, source_id).await?;

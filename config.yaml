@@ -129,8 +129,18 @@ server:
   bind: 0.0.0.0:8080
   web_dir: web/dist
   default_locale: en-US
+  # Which other origins may call this API. Empty means none, which is what a
+  # normal install wants: the frontend is served from this same origin, so it
+  # makes no cross-origin request at all. Only add one for a separately hosted
+  # frontend. "*" is refused at startup rather than honoured.
+  cors_origins: []
+  # Requests per minute, per user. 0 turns it off. Keyed on the authenticated
+  # user, so one person cannot throttle the office. Does not cover login and
+  # register, which have no user yet.
   rate_limit_rpm: 60
-  daily_question_cap: 0      # the public demo sets this
+  # Questions per workspace in any rolling 24 hours; 0 turns it off. Counted in
+  # the database, so it survives a restart and is shared between replicas.
+  daily_question_cap: 0
 
 # Where an approved write may land.
 #

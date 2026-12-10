@@ -14,6 +14,7 @@
 pub mod auth;
 pub mod error;
 pub mod outputs;
+pub mod ratelimit;
 pub mod routes;
 pub mod sse;
 pub mod state;
@@ -25,7 +26,7 @@ use axum::response::IntoResponse;
 use axum::routing::{delete, get, post};
 use quarry_core::{ErrorCode, QuarryError};
 use tower_http::compression::CompressionLayer;
-use tower_http::cors::CorsLayer;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
@@ -74,6 +75,12 @@ pub fn app(state: AppState) -> Router {
         )
         .route("/api/verified/{id}", delete(routes::verified::remove))
         .route("/api/usage", get(routes::usage::usage))
+        // Inner, so it runs after `require_auth` has put the `Identity` in
+        // place: a per-user limit needs to know which user.
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            ratelimit::enforce,
+        ))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             auth::require_auth,
@@ -83,16 +90,50 @@ pub fn app(state: AppState) -> Router {
         .merge(public)
         .merge(private)
         .layer(CompressionLayer::new())
-        // Permissive because the bundle is served from this same origin in
-        // production, so the browser makes no cross-origin request at all.
-        // The only caller that needs CORS is a developer's Vite server, and
-        // it is already proxying.
-        .layer(CorsLayer::permissive())
+        .layer(cors(&state.config.server.cors_origins))
         // A question is a few hundred bytes; a CSV upload is the only large
         // body, and it has its own cap.
         .layer(RequestBodyLimitLayer::new(32 * 1024 * 1024))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
+}
+
+/// Cross-origin access, limited to the origins an operator named.
+///
+/// With none named — the default — this allows nothing: no
+/// `Access-Control-Allow-Origin` header is sent, so a browser refuses to hand
+/// any response to another site. That is the right default because the bundle
+/// is served from this same origin in production, so the app itself never
+/// makes a cross-origin request.
+///
+/// This used to be `CorsLayer::permissive()`, which reflected the same
+/// reasoning — nobody needs CORS, so allowing everyone is harmless — and the
+/// reasoning was close enough to be worth stating precisely. Tokens live in
+/// `localStorage`, which is per-origin, so another site could not read one and
+/// could not make an authenticated request. What it could do is reach the
+/// public endpoints from a visitor's browser and read the responses: login
+/// and register, from any number of residential IPs. That is worth closing,
+/// and `cors_origins` promised it was closed.
+fn cors(origins: &[String]) -> CorsLayer {
+    let allowed: Vec<axum::http::HeaderValue> = origins
+        .iter()
+        // Already rejected by `Config::validate`; a value that still fails to
+        // parse here is dropped rather than silently widening anything.
+        .filter_map(|o| axum::http::HeaderValue::from_str(o).ok())
+        .collect();
+
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::list(allowed))
+        .allow_methods([
+            axum::http::Method::GET,
+            axum::http::Method::POST,
+            axum::http::Method::DELETE,
+            axum::http::Method::OPTIONS,
+        ])
+        .allow_headers([
+            axum::http::header::AUTHORIZATION,
+            axum::http::header::CONTENT_TYPE,
+        ])
 }
 
 /// Build the router and serve the web bundle from `dir`.

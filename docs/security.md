@@ -17,6 +17,8 @@ Both halves matter.
 | One workspace reads another's data | `workspace_id` bound in middleware | A database user with cross-schema rights |
 | Credentials readable at rest | AES-256-GCM, key from the environment | An attacker who already has the key |
 | A query exhausts the database | Row cap and statement timeout in the AST | A query that is cheap per row and matches many |
+| One user exhausts the models for everybody | `rate_limit_rpm`, per authenticated user | Login and register, which have no user yet |
+| A site the operator does not know calls this API | `cors_origins`, empty by default | Nothing, if an operator lists an origin they do not control |
 | An approved write goes somewhere nobody allowed | Allowlist checked at proposal and again at execution, against the running config | A destination an operator allowlisted by mistake |
 | The answer says a change happened that did not | The prompt, and eleven evaluation cases that assert it | Anything the model decides to phrase its own way — this one is a mitigation, not a control |
 
@@ -230,3 +232,37 @@ attacker about your schema, and tells a user nothing they can act on.
 ## Reporting
 
 Security issues: open a GitHub security advisory rather than an issue.
+
+## Limits, and the ones that are missing
+
+Three settings in `server:` are enforced. They were in the config long before
+they were enforced, which is worth saying plainly because a control that
+silently does nothing is more dangerous than a missing one — people arrange
+their deployment around it.
+
+`cors_origins` is empty by default and allows nothing: no
+`Access-Control-Allow-Origin` header is sent, so no other site can read a
+response. A normal install needs nothing here, because the frontend is served
+from the same origin. `"*"` is refused at startup; so is an entry with a path
+or a trailing slash, which a browser never sends and which would therefore
+look configured and match nothing.
+
+`rate_limit_rpm` is per authenticated user, not per address, so one person
+spending their minute does not throttle a shared office. `0` turns it off.
+
+`daily_question_cap` counts a workspace's runs over a rolling 24 hours, in the
+database — so it survives a restart, two replicas share it, and it cannot be
+reset by waiting for a midnight in a timezone nobody configured. Failed runs
+count, because they cost a model call. `0` turns it off, and that is the
+default.
+
+What is still missing, and is not disguised as present:
+
+- **Login and register are not rate-limited.** The limiter keys on a user id
+  and those requests have no user. They need a different key — the address, or
+  the email being tried — and belong with brute-force protection, which does
+  not exist here either.
+- **No TLS in the process.** Run it behind a reverse proxy that terminates
+  TLS. There is no setting that pretends otherwise.
+- **No per-request timeout.** A body cap exists; a slow request has no ceiling
+  but the agent's own wall clock.

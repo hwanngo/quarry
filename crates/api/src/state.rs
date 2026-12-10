@@ -85,6 +85,8 @@ pub struct AppState {
     pub allow_registration: bool,
     /// Runs in flight, so a cancel request can reach one.
     pub running: Arc<crate::routes::runs::RunRegistry>,
+    /// Requests per minute, per user.
+    pub limiter: crate::ratelimit::Limiter,
 }
 
 impl std::fmt::Debug for AppState {
@@ -107,6 +109,7 @@ impl AppState {
                     .detail(e)
             })?;
 
+        let limiter = crate::ratelimit::Limiter::new(config.server.rate_limit_rpm);
         let gateway = Arc::new(Gateway::new(config.clone())?);
         let tokens = TokenSigner::new(server.jwt_secret.as_bytes(), server.token_ttl_hours)?;
         let encryption_key = Arc::new(decode_key(&server.encryption_key)?);
@@ -120,6 +123,7 @@ impl AppState {
             encryption_key,
             allow_registration: server.allow_registration,
             running: Arc::new(crate::routes::runs::RunRegistry::default()),
+            limiter,
         })
     }
 }

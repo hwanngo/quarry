@@ -730,6 +730,53 @@ impl Config {
             }
         }
 
+        for origin in &self.server.cors_origins {
+            // `*` is refused rather than honoured. Someone writing it almost
+            // always means "I could not get CORS working", and the result is
+            // every site on the internet being able to call the public
+            // endpoints from a visitor's browser.
+            if origin.trim() == "*" {
+                return Err(QuarryError::new(ErrorCode::ConfigInvalid).detail(
+                    "server.cors_origins cannot be \"*\"; name the origins that may \
+                     call this deployment, or leave the list empty to allow none",
+                ));
+            }
+            // An origin is a scheme and a host, with no path. A value with a
+            // trailing slash or a path never matches what a browser sends, so
+            // it would look configured and do nothing.
+            let rest = origin
+                .strip_prefix("https://")
+                .or_else(|| origin.strip_prefix("http://"));
+            let Some(host) = rest else {
+                return Err(QuarryError::new(ErrorCode::ConfigInvalid)
+                    .param("origin", origin.clone())
+                    .detail("server.cors_origins entries must start with http:// or https://"));
+            };
+            if host.is_empty() || host.contains('/') {
+                return Err(QuarryError::new(ErrorCode::ConfigInvalid)
+                    .param("origin", origin.clone())
+                    .detail(
+                        "an origin is a scheme and a host with no path and no trailing \
+                         slash, because that is what a browser sends",
+                    ));
+            }
+            // It has to survive being sent back as a header value, and
+            // `HeaderValue::from_str` would reject anything outside visible
+            // ASCII. Checked here rather than in the router, where a rejected
+            // value would be dropped and the operator would never find out.
+            if origin
+                .bytes()
+                .any(|b| !(0x20..=0x7e).contains(&b) || b == b'"')
+            {
+                return Err(QuarryError::new(ErrorCode::ConfigInvalid)
+                    .param("origin", origin.clone())
+                    .detail(
+                        "server.cors_origins entry has characters that cannot be sent \
+                         in a header",
+                    ));
+            }
+        }
+
         if !self.outputs.targets.is_empty() {
             if self.outputs.max_rows_per_action == 0 {
                 return Err(QuarryError::new(ErrorCode::ConfigInvalid).detail(
@@ -809,6 +856,63 @@ routing:
         assert_eq!(cfg.limits.max_steps, 8);
         assert!(cfg.guardrails.enforce_select_only);
         assert_eq!(cfg.models[0].tool_support, ToolSupport::Native);
+    }
+
+    /// `LOCAL_ONLY` with a `server:` block appended.
+    fn with_server(server: &str) -> Result<Config> {
+        Config::from_yaml(&format!("{LOCAL_ONLY}server:\n{server}"))
+    }
+
+    #[test]
+    fn no_cors_origins_is_valid_and_means_none() {
+        // The default, and the state a same-origin deployment wants.
+        let cfg = Config::from_yaml(LOCAL_ONLY).unwrap();
+        assert!(cfg.server.cors_origins.is_empty());
+    }
+
+    #[test]
+    fn a_star_cors_origin_is_refused_rather_than_honoured() {
+        let err = with_server("  cors_origins: ['*']\n").unwrap_err();
+        assert_eq!(err.code, ErrorCode::ConfigInvalid);
+        assert!(
+            err.detail
+                .as_deref()
+                .unwrap_or_default()
+                .contains("cannot be"),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn a_cors_origin_with_a_path_is_refused_because_a_browser_never_sends_one() {
+        // This is the one that would look configured and silently match
+        // nothing, which is the whole failure being fixed here.
+        for bad in [
+            "  cors_origins: ['https://app.example.com/']\n",
+            "  cors_origins: ['https://app.example.com/dashboard']\n",
+            "  cors_origins: ['app.example.com']\n",
+            "  cors_origins: ['https://']\n",
+        ] {
+            let err = with_server(bad).unwrap_err();
+            assert_eq!(err.code, ErrorCode::ConfigInvalid, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_real_pair_of_origins_is_accepted() {
+        let cfg =
+            with_server("  cors_origins: ['https://app.example.com', 'http://localhost:5173']\n")
+                .unwrap();
+        assert_eq!(cfg.server.cors_origins.len(), 2);
+    }
+
+    #[test]
+    fn the_rate_limit_and_daily_cap_have_the_defaults_the_comments_claim() {
+        // Both were read by nothing until they were wired up; this pins the
+        // numbers an operator sees in config.yaml to the ones in the code.
+        let cfg = Config::from_yaml(LOCAL_ONLY).unwrap();
+        assert_eq!(cfg.server.rate_limit_rpm, 60);
+        assert_eq!(cfg.server.daily_question_cap, 0, "off unless asked for");
     }
 
     #[test]
