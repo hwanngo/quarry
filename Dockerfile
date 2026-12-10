@@ -16,23 +16,38 @@ COPY web/ ./
 RUN pnpm build
 
 # --------------------------------------------------------------- rust build
-FROM rust:1.97-bookworm AS build
+FROM rust:1.100.1-bookworm AS chef
 WORKDIR /src
 
 # DuckDB is built from source (bundled); it needs a C++ toolchain.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential cmake pkg-config \
  && rm -rf /var/lib/apt/lists/*
+RUN cargo install cargo-chef --locked --version ^0.1
 
-# Manifests first, so the dependency build is cached across source edits.
+# The manifests used to be copied first "so the dependency build is cached",
+# with the whole source copied on the next line and no dependency build
+# between them. Nothing was cached: every source edit rebuilt all 377 crates,
+# DuckDB's C++ included. The BuildKit cache mounts that were meant to cover
+# it are local to a builder and are not carried by `type=gha`, so in CI they
+# were empty on every run.
+#
+# cargo-chef makes the dependency build a real layer, which the registry and
+# the Actions cache can both carry. It is rebuilt when Cargo.lock changes and
+# not when a line of Quarry changes.
+FROM chef AS planner
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY crates/ crates/
+RUN cargo chef prepare --recipe-path recipe.json
+
+FROM chef AS build
+COPY --from=planner /src/recipe.json recipe.json
+RUN cargo chef cook --release --recipe-path recipe.json
+
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates/ crates/
 COPY migrations/ migrations/
-
-# Both caches are shared between builds: DuckDB alone is minutes of C++.
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
-    cargo build --release --bin quarry-server --bin quarry-mcp \
+RUN cargo build --release --bin quarry-server --bin quarry-mcp \
  && cp target/release/quarry-server target/release/quarry-mcp /usr/local/bin/
 
 # ------------------------------------------------------------------ runtime

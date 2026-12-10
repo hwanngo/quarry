@@ -16,7 +16,6 @@ workspace = true
 quarry-core.workspace = true
 quarry-llm.workspace = true
 quarry-sandbox.workspace = true
-quarry-connectors.workspace = true
 quarry-retrieval.workspace = true
 tokio = { workspace = true }
 tokio-stream.workspace = true

@@ -11,7 +11,12 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # Keep the DuckDB C++ build out of the critical path on every job.
+  # Incremental compilation helps a developer rebuilding the same tree over
+  # and over. A runner builds once and is destroyed, so the incremental files
+  # are never read back — they are only written, and then carried into the
+  # cache, making it larger and slower to restore. (The previous comment here
+  # said this kept DuckDB off the critical path, which it has nothing to do
+  # with.)
   CARGO_INCREMENTAL: 0
   RUSTFLAGS: -D warnings
 
@@ -34,9 +39,14 @@ jobs:
           --health-interval 5s --health-timeout 3s --health-retries 20
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-        with: { components: rustfmt, clippy }
+      # No toolchain action: rust-toolchain.toml pins the version and lists
+      # rustfmt and clippy, and the runner's rustup reads it. One place names
+      # the compiler, so CI and a laptop cannot drift apart.
       - uses: Swatinem/rust-cache@v2
+        # Without this a failing run saves nothing, so the next run starts
+        # cold — and a cold run here is DuckDB's C++ from scratch. Three
+        # failures in a row each paid the full 12 minutes for that reason.
+        with: { cache-on-failure: true }
       - name: Install the DuckDB build dependencies
         run: sudo apt-get update && sudo apt-get install -y build-essential cmake
 

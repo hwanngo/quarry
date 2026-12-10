@@ -170,7 +170,13 @@ pub fn app_with_web(state: AppState, dir: impl AsRef<std::path::Path>) -> Router
             }
             match tower::ServiceExt::oneshot(spa, req).await {
                 Ok(response) => response.into_response(),
-                Err(e) => ApiError(QuarryError::new(ErrorCode::Internal).detail(e)).into_response(),
+                // `ServeDir`'s error type is `Infallible`, so there is no
+                // value `e` could hold and this arm cannot be entered.
+                // `match e {}` says that, where building an error response
+                // claimed the opposite — rustc 1.100 reports the dead
+                // construction as `unreachable_code`, which CI turns into an
+                // error through `RUSTFLAGS: -D warnings`.
+                Err(e) => match e {},
             }
         }
     })

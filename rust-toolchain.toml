@@ -1,4 +1,18 @@
 [toolchain]
-channel = "stable"
+# Pinned, not "stable". Two reasons, both measured rather than guessed.
+#
+# A local 1.97 and a CI "stable" of 1.100 disagreed about `unreachable_code`,
+# so `just check` passed on a laptop while CI failed twelve minutes later —
+# which is the exact failure the repo test `ci_runs_the_same_commands_as_
+# just_check` exists to prevent, arriving by a route that test cannot see.
+#
+# And Swatinem/rust-cache keys its cache on the compiler version, so "stable"
+# throws away every cached dependency — DuckDB's C++ included — on the day a
+# new Rust ships.
+#
+# The cost is that a new release's lints arrive when this line is bumped
+# rather than on their own. That is the intended trade: a bump is a commit
+# someone reviews, not a Tuesday where CI turns red by itself.
+channel = "1.100.1"
 components = ["rustfmt", "clippy"]
 profile = "minimal"

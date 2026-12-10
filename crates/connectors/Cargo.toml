@@ -21,7 +21,6 @@ files = ["dep:duckdb"]
 
 [dependencies]
 quarry-core.workspace = true
-quarry-sandbox.workspace = true
 tokio = { workspace = true }
 async-trait.workspace = true
 futures.workspace = true
@@ -38,6 +37,9 @@ tempfile.workspace = true
 duckdb = { workspace = true, features = ["bundled"], optional = true }
 
 [dev-dependencies]
+# Used by the tests only: the policy gate runs one layer up, in the agent's
+# SQL tool, and these assert its behaviour against the real engines.
+quarry-sandbox.workspace = true
 tokio = { workspace = true }
 tempfile.workspace = true
 wiremock.workspace = true

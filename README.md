@@ -10,10 +10,10 @@ wrote and the rows it read, and asks a human before it changes anything.
 
 ```
 ┌─ You ────────────────────────────────────────────────────────────┐
-│ Doanh thu theo danh mục sản phẩm, quý trước?                     │
+│ Revenue by product category, last quarter?                       │
 └──────────────────────────────────────────────────────────────────┘
 ┌─ Quarry ─────────────────────────────────────────────────────────┐
-│ Beverage dẫn đầu với 1,02 tỷ ₫, chiếm 28% tổng doanh thu quý.    │
+│ Beverage leads at ₫1.02bn, 28% of the quarter's revenue.         │
 │                                                                  │
 │ SQL                                                   [Copy]     │
 │   SELECT p.category, sum(o.total_vnd) AS revenue                 │
@@ -21,7 +21,7 @@ wrote and the rows it read, and asks a human before it changes anything.
 │   WHERE o.created_at >= '2026-07-01' AND o.created_at < …        │
 │   GROUP BY 1 ORDER BY revenue DESC                               │
 │                                                                  │
-│ 5 dòng · 431ms                        What it did ──────────────┐│
+│ 5 rows · 431ms                        What it did ──────────────┐│
 │ ┌───────────────┬──────────────┐      │ Read the schema         ││
 │ │ category      │      revenue │      │   3 tables              ││
 │ ├───────────────┼──────────────┤      │ Chose a model           ││
@@ -30,7 +30,7 @@ wrote and the rows it read, and asks a human before it changes anything.
 │ │ …             │              │      │   no column "revenue"   ││
 │ └───────────────┴──────────────┘      │   └ run_sql · 431ms     ││
 │ [👍 This is right] [👎] [Correct SQL] │ Done · 4 steps          ││
-└───────────────────────────────────────┴─────────────────────────┘
+└───────────────────────────────────────┴──────────────────────────┘
 ```
 
 ## Why this exists

@@ -9,6 +9,31 @@ người trước khi thay đổi bất cứ thứ gì.
 
 [English](README.md)
 
+```
+┌─ Bạn ────────────────────────────────────────────────────────────┐
+│ Doanh thu theo danh mục sản phẩm, quý trước?                     │
+└──────────────────────────────────────────────────────────────────┘
+┌─ Quarry ─────────────────────────────────────────────────────────┐
+│ Beverage dẫn đầu với 1,02 tỷ ₫, chiếm 28% tổng doanh thu quý.    │
+│                                                                  │
+│ SQL                                                   [Chép]     │
+│   SELECT p.category, sum(o.total_vnd) AS revenue                 │
+│   FROM orders o JOIN products p USING (product_id)               │
+│   WHERE o.created_at >= '2026-07-01' AND o.created_at < …        │
+│   GROUP BY 1 ORDER BY revenue DESC                               │
+│                                                                  │
+│ 5 dòng · 431ms                        Nó đã làm gì ─────────────┐│
+│ ┌───────────────┬──────────────┐      │ Đọc lược đồ             ││
+│ │ category      │      revenue │      │   3 bảng                ││
+│ ├───────────────┼──────────────┤      │ Chọn mô hình            ││
+│ │ Beverage      │ 1.023.418.77 │      │   fast · analytical     ││
+│ │ Frozen        │   871.204.01 │      │ run_sql thất bại        ││
+│ │ …             │              │      │   không có cột "revenue"││
+│ └───────────────┴──────────────┘      │   └ run_sql · 431ms     ││
+│ [👍 Đúng rồi] [👎] [Sửa câu SQL]      │ Xong · 4 bước           ││
+└───────────────────────────────────────┴──────────────────────────┘
+```
+
 ## Vì sao có dự án này
 
 Phần lớn các bản demo "chat với dữ liệu" trả lời rất tự tin và không cho xem
