@@ -140,3 +140,10 @@ nếu thiếu mã nào ở bất kỳ ngôn ngữ nào.
 
 Một backend tự định dạng văn xuôi tiếng Anh thì không dịch được nếu không sửa
 Rust, và bản dịch sẽ lệch ngay khi ai đó thêm một mã mới.
+
+**Tham số phải đi hết chặng đường**, nếu không cả cơ chế đứt ở bước cuối:
+giao diện cầm câu "Bảng {table} không được phép" mà không có gì để điền vào.
+Chúng đi theo sự kiện của tác nhân, nằm lại ở `agent_runs.error_params` và
+`agent_steps.error_params`, rồi trở ra cùng lần chạy và từng bước của nó — để
+màn lịch sử dựng đúng câu mà nhật ký trực tiếp đã hiện. Một bộ vẽ lo cả hai,
+và điều đó chỉ làm được khi cả hai nhận cùng nguyên liệu.

@@ -63,6 +63,18 @@ bạn phải lo mình vắng mặt trong đó.
 không dừng nổi một bước không bao giờ kết thúc — mà nhìn từ bên trong, một máy
 chủ mô hình bị kẹt trông đúng như thế.
 
+### `max_output_tokens` với mô hình reasoning
+
+Phần suy nghĩ và phần trả lời của một mô hình reasoning dùng chung một hạn
+mức. Đặt vừa đủ cho câu trả lời thì mô hình có thể tiêu sạch hạn mức ấy vào
+việc nghĩ, rồi trả về `content` rỗng — Quarry báo đó là `MODEL_SAID_NOTHING`
+chứ không báo thành công với câu trả lời trắng, và nêu rõ mô hình nào cùng lý
+do dừng, để biết ngay phải sửa gì.
+
+Cách sửa là nâng giá trị này lên. 4096 thì thừa cho câu trả lời và thiếu cho
+phần nghĩ; cấu hình mẫu để 16384 cho mô hình reasoning và để thấp hơn cho mô
+hình còn lại.
+
 ### `timeout_s` là ngân sách của nhà cung cấp, không phải của lần chạy
 
 600 giây trông vô lý bên cạnh đồng hồ 180 giây. Đó là mức kiên nhẫn của HTTP

@@ -139,3 +139,11 @@ is missing from either language.
 
 A backend that formats English prose cannot be translated without touching
 Rust, and the translations drift the moment someone adds a code.
+
+**The parameters have to travel the whole way**, or the arrangement breaks at
+its last step: the UI holds "Table {table} is not allowed" and has nothing to
+put in it. They ride the agent's events, land in `agent_runs.error_params`
+and `agent_steps.error_params`, and come back out on the run and each of its
+steps — so the history screen builds the same sentence the live trace did.
+One renderer draws both, which is only possible if both get the same
+material.

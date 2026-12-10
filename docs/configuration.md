@@ -63,6 +63,18 @@ to be absent from.
 cannot stop a step that never ends, which is what a wedged model server looks
 like from the inside.
 
+### `max_output_tokens` on a reasoning model
+
+A reasoning model's thinking and its answer share one allowance. Set it to a
+value that fits the answer and the model can spend all of it thinking, then
+return an empty `content` — which Quarry reports as `MODEL_SAID_NOTHING`
+rather than as a successful blank answer, naming the model and the finish
+reason so the fix is obvious.
+
+The fix is to raise this. 4096 is ample for the answer and not for the
+thinking; the sample config uses 16384 for the reasoning model and leaves the
+other one lower.
+
 ### `timeout_s` is the provider's budget, not the run's
 
 600 seconds looks absurd next to a 180-second wall clock. It is the HTTP

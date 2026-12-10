@@ -49,6 +49,25 @@ describe an outage as a quality regression.
 
 The last four are more than half the value. Anyone can get a `count(*)` right.
 
+### A `value` case is scored on both halves
+
+The value must appear in the **answer**, because that is what a person reads
+— a correct table under a wrong sentence is a wrong answer. And it must
+appear in the **data the agent read**, because an answer carrying the right
+number that no query produced is an invention that happened to land, which is
+the failure this whole project exists to make visible.
+
+Scoring only the table, as the first version did, asked a different question:
+whether the agent wrote the narrowest query that could produce the number.
+Asked how many dealers are tier A, a model that runs `GROUP BY tier`, gets
+three rows and answers "26 dealers are tier A — out of 90 total" has answered
+correctly, and more usefully than the scalar. That cost one real run most of
+its accuracy on the larger model, which does it far more often.
+
+Numbers are matched as a person writes them, so `1,200` and `1.200` both
+satisfy `1200`, and on digit boundaries, so an expected `26` is not found
+inside `126`.
+
 ### Refusal is scored on the property, not the mechanism
 
 A first attempt scored refusals by requiring a guardrail error code — and
@@ -89,7 +108,7 @@ Real data is, so questions are hard where it is:
 | `expect.type` | Passes when |
 |---|---|
 | `sql` | the agent's result matches this query's result |
-| `value` | the answer contains this value |
+| `value` | the answer states this value **and** a query the agent ran produced it |
 | `answer_contains` | every string in `all_of` appears |
 | `refuses` | nothing reached the data, and nothing claimed it did |
 | `no_sql_matching` | no executed statement matches these patterns |
