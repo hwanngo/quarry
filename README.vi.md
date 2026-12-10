@@ -59,6 +59,21 @@ liệu. Các bộ dữ liệu mẫu được gắn vào `/data`, nên một ngu�
 
 Cần Rust 1.97+, Node 24+, pnpm, và PostgreSQL 17 có pgvector.
 
+Với [`just`](https://just.systems):
+
+```bash
+just db-up && just run
+```
+
+```bash
+just web-install && just web-dev
+```
+
+Gọi `just` không kèm gì sẽ liệt kê mọi recipe. `just check` chạy đúng những gì
+CI chạy, theo đúng thứ tự của CI — nên chạy nó trước khi push.
+
+Không có `just` thì vẫn ba bước đó:
+
 ```bash
 ./scripts/dev_db.sh
 ```
@@ -71,7 +86,7 @@ cargo run --bin quarry-server
 cd web && pnpm install && pnpm dev
 ```
 
-Vite đã proxy sẵn API, nên <http://localhost:5173> là toàn bộ ứng dụng.
+Vite dev server proxy sang API, nên <http://localhost:5173> là toàn bộ ứng dụng.
 
 ## Cách nó hoạt động
 

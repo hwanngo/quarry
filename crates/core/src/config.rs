@@ -18,6 +18,19 @@ pub enum Protocol {
     Openai,
     /// Anthropic-compatible `/v1/messages`.
     Anthropic,
+    /// A local command, spoken to over stdin and stdout. The "endpoint" is a
+    /// program on this host rather than a URL: `claude -p`, `codex exec`,
+    /// `ollama run`, a shell wrapper of your own.
+    ///
+    /// This exists for the credentials, not the transport. A CLI that is
+    /// already signed in — a Claude subscription, a Codex login — can answer
+    /// without an API key in Quarry's environment at all, which is the one
+    /// thing the HTTP protocols cannot do.
+    ///
+    /// What it costs: no token streaming (a `-p` run returns once, at the
+    /// end), no native tool calling, and a process spawn per call. See
+    /// `CliConfig` for how the process is confined.
+    Cli,
 }
 
 /// What a given model can actually do. Local GGUF builds vary wildly: some
@@ -40,7 +53,13 @@ pub struct ModelConfig {
     /// Logical name used by routing, e.g. `fast`, `smart`, `local`.
     pub name: String,
     pub protocol: Protocol,
+    /// Where the HTTP protocols send their request. Empty and unused when
+    /// `protocol` is `cli`, which talks to a process instead.
+    #[serde(default)]
     pub base_url: String,
+    /// How to run the command, when `protocol` is `cli`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli: Option<CliConfig>,
     /// Model identifier the server expects.
     pub model: String,
     /// Environment variable holding the key. The key itself is never in config.
@@ -64,6 +83,126 @@ pub struct ModelConfig {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extra_body: BTreeMap<String, serde_json::Value>,
 }
+
+/// What the gateway reads out of the command's stdout.
+///
+/// Only formats that can be checked against a real program are here. A
+/// parser written from a blog post about a tool nobody ran is a liability
+/// dressed as a feature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CliFormat {
+    /// Claude Code's `--output-format json`: one object carrying `result`,
+    /// `usage`, `total_cost_usd`, `stop_reason` and `is_error`.
+    ClaudeJson,
+    /// Everything stdout produced is the answer. Works with any program,
+    /// `codex exec` included — without `--json` it prints progress to stderr
+    /// and only the final message to stdout. The cost of being universal is
+    /// that nothing reports tokens, so usage comes out estimated.
+    #[default]
+    Text,
+}
+
+/// How the gateway confines the command.
+///
+/// None of this is optional-feeling defence. A model backend that spawns a
+/// process is the most dangerous thing in this codebase: the prompt carries
+/// the user's business data, the server's environment carries the database
+/// password and the signing key, and the command itself may be a coding
+/// agent with a network connection. Each field below closes one of those.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CliConfig {
+    /// The program. Run directly — never through a shell, so nothing in a
+    /// prompt can become a command.
+    pub command: String,
+    /// Fixed arguments. `{model}` is replaced with this model's `model`
+    /// field; nothing else is interpolated, and never anything the user or
+    /// the model wrote.
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub format: CliFormat,
+    /// Environment variables to pass through, by name. Everything else is
+    /// cleared: the server's environment holds `DATABASE_URL`,
+    /// `QUARRY_JWT_SECRET` and `QUARRY_ENCRYPTION_KEY`, and a subprocess
+    /// that talks to a remote API has no business seeing any of them.
+    ///
+    /// `PATH` and `HOME` are passed unless you name your own list — a CLI
+    /// that cannot find its own credentials file is no use.
+    #[serde(default = "default_cli_env")]
+    pub env: Vec<String>,
+    /// Where the process runs. Defaults to a temporary directory, not the
+    /// server's: point a coding agent at the deployment's own checkout and
+    /// it can edit the thing running it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workdir: Option<String>,
+    /// Hard cap on stdout. A program that never stops printing must not take
+    /// the server's memory with it.
+    #[serde(default = "default_cli_output_cap")]
+    pub max_output_bytes: usize,
+    /// Declares that this command answers on this host and sends nothing
+    /// off it — `ollama run`, say. `offline_only` trusts this, so it is
+    /// false by default: `claude -p` reaches an API, and a promise about
+    /// where data goes must not be broken by a subprocess.
+    #[serde(default)]
+    pub local: bool,
+    /// Run inside a container instead of directly on the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker: Option<DockerConfig>,
+}
+
+fn default_cli_env() -> Vec<String> {
+    vec!["PATH".into(), "HOME".into()]
+}
+fn default_cli_output_cap() -> usize {
+    4 * 1024 * 1024
+}
+
+/// Running the command in a container.
+///
+/// Worth knowing before reaching for it: isolation and the reason to use a
+/// CLI at all pull against each other. The point of `protocol: cli` is
+/// usually a credential that lives in `~/.claude` rather than in an
+/// environment variable — and mounting that into a container hands the
+/// container your login. If all you have is an API key, the `openai` or
+/// `anthropic` protocol is simpler and safer than this.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DockerConfig {
+    pub image: String,
+    /// `none` cuts the container off from the network, which stops any CLI
+    /// that calls a hosted API. Left unset, Docker's default applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<String>,
+    /// Passed to `--memory`, e.g. `512m`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<String>,
+    /// Passed to `--cpus`, e.g. `1.5`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpus: Option<String>,
+    /// Bind mounts, each `host:container[:ro]`. Prefer `:ro`.
+    #[serde(default)]
+    pub mounts: Vec<String>,
+    /// Root filesystem read-only. On by default, because a model backend has
+    /// no reason to write anywhere.
+    #[serde(default = "default_true")]
+    pub read_only: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Environment variables that are never handed to a subprocess, whatever
+/// the config says. These are the keys to the database, the session tokens
+/// and the stored source credentials; a model backend needs none of them,
+/// and a typo in an allowlist should not be enough to leak one.
+pub const NEVER_PASS_ENV: &[&str] = &[
+    "DATABASE_URL",
+    "QUARRY_DATABASE_URL",
+    "QUARRY_TEST_DATABASE_URL",
+    "QUARRY_JWT_SECRET",
+    "QUARRY_ENCRYPTION_KEY",
+];
 
 fn default_ctx() -> usize {
     128_000
@@ -90,11 +229,64 @@ impl ModelConfig {
             .filter(|v| !v.trim().is_empty())
     }
 
+    /// The rules that only apply to a command-backed model. Checked at load
+    /// time, because every one of these is a thing you want to hear about
+    /// before the deployment starts answering questions.
+    pub fn validate_cli(&self, offline_only: bool) -> Result<()> {
+        let bad = |d: String| {
+            Err(QuarryError::new(ErrorCode::ConfigInvalid)
+                .param("model", &self.name)
+                .detail(d))
+        };
+        let Some(cli) = &self.cli else {
+            return bad("protocol is `cli` but no `cli` block was given".into());
+        };
+        if cli.command.trim().is_empty() {
+            return bad("cli.command is empty".into());
+        }
+        if !self.base_url.is_empty() {
+            return bad("base_url is set but protocol is `cli`, which has no URL".into());
+        }
+        // No CLI returns tool calls in the shape the agent consumes, so
+        // `native` here would fail on the first step of every run with
+        // something far less obvious than this line.
+        if self.tool_support == ToolSupport::Native {
+            return bad(
+                "protocol `cli` cannot do native tool calling; use tool_support: json_prompt"
+                    .into(),
+            );
+        }
+        for name in &cli.env {
+            if NEVER_PASS_ENV.iter().any(|d| d.eq_ignore_ascii_case(name)) {
+                return bad(format!(
+                    "cli.env lists {name}, which holds a secret this process must never see"
+                ));
+            }
+        }
+        if cli.max_output_bytes == 0 {
+            return bad("cli.max_output_bytes must be at least 1".into());
+        }
+        // `offline_only` says data stays on this host. A command is on this
+        // host; what it does with the prompt afterwards is not visible from
+        // here, so it has to say so itself.
+        if offline_only && !cli.local {
+            return bad(
+                "offline_only is set; mark this command `cli.local: true` only if it \
+                 answers on this host and sends nothing off it"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
     pub fn chat_url(&self) -> String {
         let base = self.base_url.trim_end_matches('/');
         match self.protocol {
             Protocol::Openai => format!("{base}/chat/completions"),
             Protocol::Anthropic => format!("{base}/v1/messages"),
+            // There is no URL: the gateway runs a process for this one and
+            // never asks for an address.
+            Protocol::Cli => String::new(),
         }
     }
 
@@ -347,6 +539,15 @@ impl Config {
                 return Err(QuarryError::new(ErrorCode::ConfigInvalid)
                     .param("model", &m.name)
                     .detail("duplicate model name"));
+            }
+            if m.protocol == Protocol::Cli {
+                m.validate_cli(self.guardrails.offline_only)?;
+                continue;
+            }
+            if m.cli.is_some() {
+                return Err(QuarryError::new(ErrorCode::ConfigInvalid)
+                    .param("model", &m.name)
+                    .detail("`cli` is set but protocol is not `cli`"));
             }
             if !m.base_url.starts_with("http://") && !m.base_url.starts_with("https://") {
                 return Err(QuarryError::new(ErrorCode::ConfigInvalid)

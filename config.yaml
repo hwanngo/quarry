@@ -38,6 +38,29 @@ models:
   #   price_in_per_mtok: 3.0
   #   price_out_per_mtok: 15.0
 
+# A model that is a command on this host rather than a URL. Uncomment to
+# use a CLI that is already signed in — no API key in Quarry's environment.
+#
+#  - name: claude-cli
+#    protocol: cli
+#    model: haiku
+#    tool_support: json_prompt      # `native` is refused: no CLI returns
+#                                   # tool calls in the shape the agent reads
+#    context_window: 200000
+#    max_output_tokens: 8192
+#    timeout_s: 180                 # a process spawn plus a cold start
+#    cli:
+#      command: claude
+#      args: ["-p", "--output-format", "json", "--model", "{model}"]
+#      format: claude_json          # or `text` for any other CLI, incl. codex
+#      # Everything else in the environment is cleared. USER is not optional
+#      # for `claude`: it finds its credentials through it and otherwise
+#      # exits 1 saying "Not logged in".
+#      env: ["PATH", "HOME", "USER"]
+#
+# `just models` lists what is configured; `just cli-doctor` checks a CLI
+# with exactly the variables above and nothing else.
+
 routing:
   default: fast
   hard_questions: smart

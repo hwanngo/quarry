@@ -83,6 +83,21 @@ sample datasets are mounted at `/data`, so a files source pointing at
 
 Needs Rust 1.97+, Node 24+, pnpm, and a PostgreSQL 17 with pgvector.
 
+With [`just`](https://just.systems):
+
+```bash
+just db-up && just run
+```
+
+```bash
+just web-install && just web-dev
+```
+
+`just` on its own lists every recipe. `just check` runs what CI runs, in
+CI's order, which is the thing to run before pushing.
+
+Without it, the same three steps:
+
 ```bash
 ./scripts/dev_db.sh
 ```

@@ -40,8 +40,11 @@ jobs:
       - name: Install the DuckDB build dependencies
         run: sudo apt-get update && sudo apt-get install -y build-essential cmake
 
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets --all-features
+      # These must stay word for word the same as the justfile's recipes.
+      # `crates/core/tests/repo.rs` fails if they drift, because a `just
+      # check` that passes while CI fails is worse than having neither.
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
       - name: Test
         env:

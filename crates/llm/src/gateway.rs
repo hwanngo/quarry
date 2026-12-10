@@ -19,7 +19,7 @@ use async_trait::async_trait;
 use eventsource_stream::Eventsource;
 use futures::StreamExt;
 use futures::stream::BoxStream;
-use quarry_core::config::{Config, ToolSupport, is_local_url};
+use quarry_core::config::{Config, Protocol, ToolSupport, is_local_url};
 use quarry_core::llm::{ChatRequest, ChatResponse, FinishReason, StreamEvent, ToolChoice, Usage};
 use quarry_core::{
     ErrorCode, LlmProvider, Message, ModelConfig, QuarryError, Result, Role, ToolCall,
@@ -90,10 +90,21 @@ impl Gateway {
     /// Resolve a logical name and enforce the offline promise.
     fn resolve(&self, name: &str) -> Result<&ModelConfig> {
         let cfg = self.config.model(name)?;
-        if self.config.guardrails.offline_only && !is_local_url(&cfg.base_url) {
-            return Err(QuarryError::new(ErrorCode::Forbidden)
-                .param("model", name)
-                .detail("offline_only is set; this model is off-host"));
+        if self.config.guardrails.offline_only {
+            // A command has no URL, and `is_local_url("")` answers "local"
+            // for an empty one — which would have let any CLI model through
+            // this check, `claude -p` and its remote API included. Being on
+            // this host is not the same as keeping the data on it, so the
+            // command has to declare it.
+            let on_host = match cfg.protocol {
+                Protocol::Cli => cfg.cli.as_ref().is_some_and(|c| c.local),
+                _ => is_local_url(&cfg.base_url),
+            };
+            if !on_host {
+                return Err(QuarryError::new(ErrorCode::Forbidden)
+                    .param("model", name)
+                    .detail("offline_only is set; this model is off-host"));
+            }
         }
         if cfg.api_key_env.is_some() && cfg.api_key().is_none() {
             return Err(QuarryError::new(ErrorCode::MissingApiKey)
@@ -190,6 +201,50 @@ impl Gateway {
                     from_cache: true,
                 },
             ));
+        }
+
+        // A command-backed model branches before any of the HTTP machinery:
+        // there is no body, no URL and no retry policy that makes sense for
+        // a process spawn. Its own errors are already classified.
+        if cfg.protocol == Protocol::Cli {
+            let cli = cfg.cli.as_ref().ok_or_else(|| {
+                QuarryError::new(ErrorCode::ConfigInvalid)
+                    .param("model", &logical)
+                    .detail("protocol is `cli` but no `cli` block was given")
+            })?;
+            let reply = protocol::cli::call(&cfg, cli, &req).await?;
+            let mut parsed = reply.response;
+            if let Some(tools) = &fallback_tools {
+                parsed = Self::apply_json_fallback(parsed, tools)?;
+            }
+            let cost = CallCost {
+                usage: parsed.usage,
+                // A CLI that reports what it actually spent is believed over
+                // our own per-token table: it knows its cache discounts and
+                // its own model's prices, and we are guessing at both.
+                cost_usd: reply.reported_cost_usd.unwrap_or_else(|| {
+                    cfg.cost_usd(parsed.usage.tokens_in, parsed.usage.tokens_out)
+                }),
+                latency_ms: started.elapsed().as_millis() as u64,
+                from_cache: false,
+            };
+            if ResponseCache::is_cacheable(&req) {
+                self.cache.put(cache_key, parsed.clone());
+            }
+            let fields = protocol::cli::log_fields(cli);
+            tracing::info!(
+                model = %logical,
+                command = %fields["command"],
+                sandbox = %fields["sandbox"],
+                tokens_in = parsed.usage.tokens_in,
+                tokens_out = parsed.usage.tokens_out,
+                cost_usd = cost.cost_usd,
+                reported_cost = reply.reported_cost_usd.is_some(),
+                latency_ms = cost.latency_ms,
+                finish = ?parsed.finish_reason,
+                "model call"
+            );
+            return Ok((parsed, cost));
         }
 
         let body = protocol::build_body(&cfg, &req, false)?;

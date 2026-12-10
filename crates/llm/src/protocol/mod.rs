@@ -2,6 +2,7 @@
 //! Quarry's agent; conversion goes through `quarry_core::llm` only.
 
 pub mod anthropic;
+pub mod cli;
 pub mod openai;
 
 use quarry_core::llm::{ChatRequest, ChatResponse, StreamEvent};
@@ -12,6 +13,7 @@ pub fn build_body(cfg: &ModelConfig, req: &ChatRequest, stream: bool) -> Result<
     let mut body = match cfg.protocol {
         Protocol::Openai => openai::build_body(cfg, req, stream)?,
         Protocol::Anthropic => anthropic::build_body(cfg, req, stream)?,
+        Protocol::Cli => return Err(not_http(cfg, "build a request body")),
     };
     // Server-specific knobs (`n_predict`, `top_k`, `cache_prompt`…) pass
     // straight through so a llama.cpp build can be tuned from config alone.
@@ -30,6 +32,7 @@ pub fn auth_headers(cfg: &ModelConfig) -> Vec<(&'static str, String)> {
         return vec![];
     };
     match cfg.protocol {
+        Protocol::Cli => Vec::new(),
         Protocol::Openai => vec![("authorization", format!("Bearer {key}"))],
         Protocol::Anthropic => {
             vec![
@@ -44,6 +47,7 @@ pub fn parse_response(cfg: &ModelConfig, body: &serde_json::Value) -> Result<Cha
     match cfg.protocol {
         Protocol::Openai => openai::parse_response(body),
         Protocol::Anthropic => anthropic::parse_response(body),
+        Protocol::Cli => Err(not_http(cfg, "parse an HTTP response")),
     }
 }
 
@@ -63,6 +67,9 @@ impl StreamDecoder {
         match protocol {
             Protocol::Openai => Self::Openai(openai::OpenaiStreamDecoder::default()),
             Protocol::Anthropic => Self::Anthropic(anthropic::AnthropicStreamDecoder::default()),
+            // Unreachable: the gateway never opens a stream for a command,
+            // because a `-p` run returns once, at the end.
+            Protocol::Cli => Self::Openai(openai::OpenaiStreamDecoder::default()),
         }
     }
 
@@ -82,4 +89,16 @@ impl StreamDecoder {
             Self::Anthropic(d) => d.finish(),
         }
     }
+}
+
+/// A command-backed model reached a code path that only makes sense over
+/// HTTP. The gateway is supposed to branch before here, so this is a bug
+/// report rather than a user-facing failure — named clearly so whoever
+/// added the path knows what they missed.
+fn not_http(cfg: &quarry_core::ModelConfig, what: &str) -> quarry_core::QuarryError {
+    quarry_core::QuarryError::new(quarry_core::ErrorCode::Internal)
+        .param("model", &cfg.name)
+        .detail(format!(
+            "asked to {what} for protocol `cli`, which talks to a process"
+        ))
 }

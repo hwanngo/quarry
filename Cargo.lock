@@ -2750,11 +2750,13 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "serde_yaml_ng",
  "sha2",
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
  "tracing",
+ "tracing-subscriber",
  "wiremock",
 ]
 

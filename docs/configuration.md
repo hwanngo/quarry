@@ -63,6 +63,126 @@ to be absent from.
 cannot stop a step that never ends, which is what a wedged model server looks
 like from the inside.
 
+## A model can be a command, not a URL
+
+`protocol: cli` makes the model a program on this host. Quarry writes the
+prompt to its stdin and reads the answer from its stdout.
+
+```yaml
+models:
+  - name: claude-cli
+    protocol: cli
+    model: haiku
+    tool_support: json_prompt
+    context_window: 200000
+    max_output_tokens: 8192
+    timeout_s: 180
+    cli:
+      command: claude
+      args: ["-p", "--output-format", "json", "--model", "{model}"]
+      format: claude_json
+      env: ["PATH", "HOME", "USER"]
+```
+
+**Why it exists is credentials, not transport.** A CLI that is already
+signed in can answer with no API key anywhere in Quarry's environment,
+which is the one thing the HTTP protocols cannot do.
+
+**What it costs.** No token streaming — a `-p` run returns once, at the end,
+so the answer appears all at once instead of arriving word by word. No
+native tool calling, so `tool_support` must be `json_prompt`; `native` is
+refused at load time rather than failing on the first step of every run. A
+process spawn per call. And a large fixed prompt: `claude -p` loads its own
+system prompt and tool definitions, so a one-line question measured 28,614
+input tokens here against about 40 for the same question over HTTP. On a
+subscription that is included; billed per token it is not.
+
+### Formats
+
+| `format` | What it reads | Gives you |
+|---|---|---|
+| `claude_json` | Claude Code's `--output-format json` | answer, real token counts, the cost the CLI reports, the model that ran |
+| `text` | everything on stdout | answer only; tokens are estimated |
+
+`text` works with any program. `codex exec` is one: without `--json` it
+sends progress to stderr and prints only the final message to stdout. There
+is deliberately no `codex_json` — the event schema is not stable across the
+sources that document it, and a parser written from a blog post about a
+tool nobody ran is a liability dressed as a feature.
+
+Nothing reports tokens on the `text` path, so usage is estimated at four
+bytes per token. Reporting zero would be worse: zero reads as free
+everywhere downstream, and a wrong zero in a budget is how a spend limit
+stops limiting.
+
+### What confines the command
+
+A model backend that spawns a process is the most dangerous thing in this
+codebase. Three things meet in it: a prompt carrying the user's business
+data, an environment carrying the database password and the signing key,
+and a command that may be a coding agent with a network connection.
+
+- **No shell.** The program is executed directly, so shell syntax in a
+  question is text. `; rm -rf /` in a question is a string that reaches a
+  model and nothing else.
+- **The prompt goes on stdin, never in an argument.** Arguments are
+  world-readable through `ps`, and a question beginning with `--` would be
+  read as a flag.
+- **The environment is cleared,** then `cli.env` names what goes back.
+  `DATABASE_URL`, `QUARRY_JWT_SECRET` and `QUARRY_ENCRYPTION_KEY` are
+  refused even if you list them: the config fails to load, because a typo
+  in an allowlist should not be enough to send a decryption key to a
+  hosted API.
+- **A temporary working directory,** not the server's. Point a coding agent
+  at the deployment's own checkout and it can edit what started it.
+- **`timeout_s` kills the process,** and `cli.max_output_bytes` caps
+  stdout, so a program that never stops printing cannot take the server's
+  memory with it.
+- **`offline_only` needs `cli.local: true`.** A command runs on this host;
+  what it does with the prompt afterwards is not visible from here, so it
+  has to say so. `claude -p` reaches an API and must not satisfy a promise
+  that no data leaves the machine.
+
+Only `{model}` is interpolated into the arguments, and only from config.
+Nothing a user typed and nothing a model produced ever becomes an argument.
+
+### In a container
+
+```yaml
+      docker:
+        image: quarry/claude-cli:1
+        network: bridge      # `none` cuts off any CLI that calls an API
+        memory: 512m
+        cpus: "1.0"
+        read_only: true      # the default
+        mounts: ["/opt/creds:/creds:ro"]
+```
+
+The allowlisted variables are passed as `-e NAME`, which forwards the value
+from Quarry's own environment — never `-e NAME=value`, which would write
+the key into a command line that `ps` can read.
+
+Worth knowing before reaching for this: **isolation and the reason to use a
+CLI pull against each other.** The point is usually a credential in
+`~/.claude` rather than in an environment variable, and mounting that into
+a container hands the container your login. If all you have is an API key,
+`protocol: openai` or `anthropic` is simpler and safer.
+
+### Checking one
+
+```bash
+just models        # what is configured, and whether each answers
+just cli-doctor    # run the CLI with only the variables Quarry passes
+just model-ask claude-cli "how many orders are there?"
+```
+
+`just cli-doctor` is for the failure that wastes the most time: a command
+that answers in your shell and fails as a service, because the gateway
+hands it a cleared environment. `claude` finds its credentials through
+`USER` and exits 1 saying "Not logged in" without it, with nothing on
+stderr — so the exit code alone tells you nothing. Quarry reports both
+streams for exactly this reason.
+
 ### `max_output_tokens` on a reasoning model
 
 A reasoning model's thinking and its answer share one allowance. Set it to a
