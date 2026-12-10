@@ -114,7 +114,8 @@ export function Shell({
               id="locale"
               value={locale}
               onChange={(event) => setLocale(event.target.value as typeof locale)}
-              className="h-8 cursor-pointer rounded-md border border-border bg-background px-2 text-[12px] text-foreground"
+              // 36px, matching the icon buttons beside it; at h-8 it was 4px shorter.
+              className="h-9 cursor-pointer rounded-md border border-border bg-background px-2 text-[13px] text-foreground"
             >
               {LOCALES.map((l) => (
                 <option key={l} value={l}>

@@ -170,8 +170,18 @@ export interface PendingAction {
   result?: string
 }
 
+/** Mirrors `DayUsage` in crates/api/src/routes/usage.rs. Already aggregated
+ *  across models by the server, so there is nothing to sum here. */
 export interface UsageDay {
   day: string
+  runs: number
+  tokens_in: number
+  tokens_out: number
+  cost_usd: number
+}
+
+/** Mirrors `ModelUsage`. */
+export interface UsageModel {
   model: string
   runs: number
   tokens_in: number
@@ -179,12 +189,29 @@ export interface UsageDay {
   cost_usd: number
 }
 
+/**
+ * Mirrors `UsageReport`.
+ *
+ * Every field in the previous version of this interface was wrong: `days` is
+ * the length of the window, not the series, and the series, the totals and
+ * the percentiles each live under their own key. `request<UsageReport>()`
+ * asserts a shape rather than checking one, so the mismatch could not fail at
+ * the type level and reached the browser as `data.days is not iterable`.
+ */
 export interface UsageReport {
-  days: UsageDay[]
-  questions: number
-  cost_usd: number
-  p50_latency_ms: number
-  p95_latency_ms: number
+  days: number
+  totals: {
+    runs: number
+    tokens_in: number
+    tokens_out: number
+    cost_usd: number
+    succeeded: number
+    failed: number
+    cache_hit_tokens: number
+  }
+  by_day: UsageDay[]
+  by_model: UsageModel[]
+  latency: { p50_ms: number; p95_ms: number; max_ms: number }
 }
 
 /** Agent events, as they arrive over SSE. The `type` tag matches the SSE

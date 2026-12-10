@@ -42,7 +42,7 @@ export function Input({ className, ...props }: ComponentProps<'input'>) {
   return (
     <input
       className={cn(
-        'h-9 w-full rounded-md border border-border bg-background px-3 text-[14px]',
+        'block h-9 w-full rounded-md border border-border bg-background px-3 text-[14px]',
         'text-foreground placeholder:text-muted-foreground',
         'transition-colors duration-150 hover:border-primary/40',
         'disabled:cursor-not-allowed disabled:opacity-50',
@@ -57,7 +57,11 @@ export function Textarea({ className, ...props }: ComponentProps<'textarea'>) {
   return (
     <textarea
       className={cn(
-        'w-full rounded-md border border-border bg-background px-3 py-2 text-[14px]',
+        // `block`: a textarea is inline-level by default, so it sits on the
+        // parent's baseline and leaves ~7px of descender space beneath it.
+        // A button aligned to the bottom of the row then hangs that far
+        // below the field it belongs to.
+        'block w-full rounded-md border border-border bg-background px-3 py-2 text-[14px]',
         'text-foreground placeholder:text-muted-foreground thin-scroll',
         'transition-colors duration-150 hover:border-primary/40 resize-y',
         className,

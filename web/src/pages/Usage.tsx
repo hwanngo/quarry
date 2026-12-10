@@ -33,37 +33,35 @@ export function Usage() {
     )
   }
 
-  if (!data || data.days.length === 0) {
+  if (!data || data.totals.runs === 0) {
     return <Empty title={dict.usage.title} body={dict.usage.noData} />
   }
 
-  const window = t((d) => d.usage.window, { days: DAYS })
+  // The server's own window, not the constant asked for, so the tiles cannot
+  // claim a period the figures do not cover.
+  const window = t((d) => d.usage.window, { days: data.days })
 
-  // One cost figure per day, summed across models.
-  const byDay = new Map<string, number>()
-  for (const row of data.days) {
-    byDay.set(row.day, (byDay.get(row.day) ?? 0) + row.cost_usd)
-  }
+  // `by_day` and `by_model` arrive aggregated; there is nothing to sum.
   const costSeries: QueryResult = {
     columns: [
       { name: dict.runs.when, kind: 'date' },
       { name: dict.usage.cost, kind: 'float' },
     ],
-    rows: [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b)),
+    rows: [...data.by_day]
+      .sort((a, b) => a.day.localeCompare(b.day))
+      .map((row) => [row.day, row.cost_usd]),
     truncated: false,
     elapsed_ms: 0,
   }
 
-  const byModel = new Map<string, number>()
-  for (const row of data.days) {
-    byModel.set(row.model, (byModel.get(row.model) ?? 0) + row.runs)
-  }
   const modelSeries: QueryResult = {
     columns: [
       { name: dict.runs.model, kind: 'text' },
       { name: dict.usage.questions, kind: 'int' },
     ],
-    rows: [...byModel.entries()].sort(([, a], [, b]) => b - a),
+    rows: [...data.by_model]
+      .sort((a, b) => b.runs - a.runs)
+      .map((row) => [row.model, row.runs]),
     truncated: false,
     elapsed_ms: 0,
   }
@@ -73,16 +71,16 @@ export function Usage() {
       <h1 className="text-[20px] font-semibold">{dict.usage.title}</h1>
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Tile label={dict.usage.questions} value={formatCount(data.questions, locale)} window={window} />
-        <Tile label={dict.usage.cost} value={formatCost(data.cost_usd, locale)} window={window} />
+        <Tile label={dict.usage.questions} value={formatCount(data.totals.runs, locale)} window={window} />
+        <Tile label={dict.usage.cost} value={formatCost(data.totals.cost_usd, locale)} window={window} />
         <Tile
           label={dict.usage.p50}
-          value={formatDuration(data.p50_latency_ms, locale)}
+          value={formatDuration(data.latency.p50_ms, locale)}
           window={window}
         />
         <Tile
           label={dict.usage.p95}
-          value={formatDuration(data.p95_latency_ms, locale)}
+          value={formatDuration(data.latency.p95_ms, locale)}
           window={window}
           hint={dict.usage.p95Help}
         />
