@@ -22,7 +22,11 @@ models:
     model: Qwen4-35B-A3B-uncensored-heretic-v2-UD-Q4_K_XL
     tool_support: native
     context_window: 65536
-    max_output_tokens: 4096
+    # Generous because this is a reasoning model: its thinking and its answer
+    # share one allowance, and 4096 was spent entirely on the former often
+    # enough to return an empty answer. MODEL_SAID_NOTHING names that when it
+    # still happens.
+    max_output_tokens: 16384
     timeout_s: 600
 
   # Cloud models are the same shape; uncomment and export the key to use one.
