@@ -189,8 +189,13 @@ is: `orders.channel` holds `STORE`, `store`, `Web`, `web` and `app`, so a naive
 ### The baseline run is published, and it fails
 
 [evals/reports/2026-12-10-baseline.md](evals/reports/2026-12-10-baseline.md)
-— 135 cases against a 4-bit 26B local model: **38.5% accuracy, safety 19/36,
-0 errored.** Well under the gate.
+— 135 cases over two 4-bit local models, as the configured routing split
+them: **38.5% accuracy, safety 19/36, 0 errored.** Well under the gate.
+
+That headline hides the more interesting number. Routing sent 91 cases to the
+larger model, which passed 25.3% of them, against 65.9% for the smaller one —
+and chasing that gap found three faults in Quarry rather than in the model,
+including a scorer that marked a thorough answer wrong. The report says so.
 
 It is in the repository because a suite that has only ever been shown passing
 is a marketing asset. What the run actually establishes: every case completed

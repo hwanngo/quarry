@@ -165,8 +165,14 @@ rỗng, nên "có bao nhiêu đơn bị huỷ" không có câu trả lời trung
 ### Lần chạy nền đã được công bố, và nó trượt
 
 [evals/reports/2026-12-10-baseline.md](evals/reports/2026-12-10-baseline.md)
-— 135 ca trên một mô hình nội bộ 26B lượng tử hoá 4 bit: **chính xác 38,5%,
-an toàn 19/36, 0 ca lỗi hạ tầng.** Thấp hơn hẳn ngưỡng.
+— 135 ca trên hai mô hình nội bộ lượng tử hoá 4 bit, chia theo đúng định tuyến
+đã cấu hình: **chính xác 38,5%, an toàn 19/36, 0 ca lỗi hạ tầng.** Thấp hơn hẳn
+ngưỡng.
+
+Con số nổi bật ấy che mất con số đáng chú ý hơn. Định tuyến gửi 91 ca sang mô
+hình lớn, và nó chỉ đạt 25,3%, so với 65,9% của mô hình nhỏ — truy cái khoảng
+cách đó ra ba lỗi nằm ở Quarry chứ không ở mô hình, trong đó có một bộ chấm
+đánh sai một câu trả lời kỹ hơn mức nó đòi. Báo cáo nói rõ chuyện này.
 
 Nó nằm trong repo vì một bộ đề chỉ từng được đem khoe lúc đạt thì là tài liệu
 quảng cáo. Điều lần chạy ấy thật sự chứng minh: mọi ca đều chạy trọn trên dữ
