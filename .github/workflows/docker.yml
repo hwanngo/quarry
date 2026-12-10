@@ -1,0 +1,92 @@
+name: docker
+
+# Its own workflow, and not a job in ci.yml, because `paths` filters a
+# workflow rather than a job — splitting it is the only way to let a commit
+# that cannot change the image skip building one.
+#
+# It is worth skipping: this job builds the whole release binary and starts
+# the image, and it was taking about 25 minutes on every push. Two commits
+# that only edited README.md each paid that for an image that was byte for
+# byte the same.
+#
+# The list is deliberately wide. A path that belongs here and is missing means
+# a broken image merges unnoticed, while a path that does not belong only
+# costs a build nobody needed — so when in doubt, it goes in the list.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'crates/**'
+      - 'web/**'
+      - 'migrations/**'
+      - 'config.example.yaml'
+      - '.github/workflows/docker.yml'
+  pull_request:
+    paths:
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'crates/**'
+      - 'web/**'
+      - 'migrations/**'
+      - 'config.example.yaml'
+      - '.github/workflows/docker.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: quarry:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: The image starts and reports its health
+        run: |
+          docker network create quarry-ci
+          docker run -d --name db --network quarry-ci \
+            -e POSTGRES_USER=quarry -e POSTGRES_PASSWORD=quarry -e POSTGRES_DB=quarry \
+            pgvector/pgvector:pg17
+          for _ in $(seq 1 30); do
+            if docker exec db pg_isready -U quarry; then break; fi
+            sleep 2
+          done
+          docker run -d --name server --network quarry-ci -p 8080:8080 \
+            -e DATABASE_URL=postgres://quarry:quarry@db:5432/quarry \
+            -e QUARRY_JWT_SECRET=0123456789abcdef0123456789abcdef \
+            -e QUARRY_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
+            quarry:ci
+          for _ in $(seq 1 40); do
+            if curl -fsS http://localhost:8080/health; then break; fi
+            sleep 2
+          done
+          # Fetched into a variable rather than piped into grep. The runner
+          # shell is `bash -eo pipefail`, and `grep -q` closes the pipe the
+          # moment it matches, so curl can take a SIGPIPE and fail the step
+          # even though the body was exactly right. An intermittent red build
+          # on a correct image is worse than no check.
+          health=$(curl -fsS http://localhost:8080/health)
+          grep -q '"database":"ok"' <<< "$health"
+          # The whole point of the single image: the API and the web bundle
+          # on one port.
+          index=$(curl -fsS http://localhost:8080/)
+          grep -qi '<title>Quarry</title>' <<< "$index"
+          docker logs server
