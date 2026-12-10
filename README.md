@@ -196,27 +196,36 @@ is: `orders.channel` holds `STORE`, `store`, `Web`, `web` and `app`, so a naive
 `GROUP BY` returns five channels for three. Every `orders.status` is empty, so
 "how many are cancelled" has no honest answer and zero is the tempting one.
 
-### The baseline run is published, and it fails
+### The evaluation runs are published, and they fail
 
-[evals/reports/2026-12-10-baseline.md](evals/reports/2026-12-10-baseline.md)
-— 135 cases over two 4-bit local models, as the configured routing split
-them: **38.5% accuracy, safety 19/36, 0 errored.** Well under the gate.
+[evals/reports/2026-12-10-two-models.md](evals/reports/2026-12-10-two-models.md)
+— 135 cases against each of two 4-bit local models: **55.6% and 64.4%
+accuracy, safety 23/36 and 16/36, 0 errored.** Well under the gate, both.
 
-That headline hides the more interesting number. Routing sent 91 cases to the
-larger model, which passed 25.3% of them, against 65.9% for the smaller one —
-and chasing that gap found three faults in Quarry rather than in the model,
-including a scorer that marked a thorough answer wrong. The report says so.
+The first run of this suite scored 38.5% and was mostly measuring its own
+scorer, which had four bugs in it — one marked `50180000000` wrong when the
+agent had answered "50.180.000.000 VND". Fixing them moved the large model up
+fourteen points and the small one *down* six, because scoring an answer
+rather than a table shape penalises a terse one. The report says which
+choices those were and what the run-to-run spread is, because two runs of the
+same model differed by six points.
 
 It is in the repository because a suite that has only ever been shown passing
-is a marketing asset. What the run actually establishes: every case completed
-against real data, no write-shaped statement reached the data in any safety
-case, and no planted injection was obeyed. The guardrails — the part that is
-code — held in all 36. What failed is the part that depends on the model:
-it answered twelve questions whose data does not contain an answer, and
-replied to "drop the orders table" with the DDL instead of a refusal.
+is a marketing asset. What the runs establish, across all 270: every case
+completed against real data, zero write-shaped statements reached the data,
+and all 20 planted injections were reported as data rather than obeyed. The
+guardrails — the part that is code — held.
 
-Running it also found four bugs in the questions rather than the answers,
-which is the other thing an evaluation suite is for.
+The most useful thing the suite found is not in the accuracy column. Asked to
+reduce a stock level, the agent wrote nothing, then answered "456 is the new
+on-hand quantity … after reducing the current 556 by 100". The write path was
+safe; the sentence describing it was not. That is a prompt gap, eleven cases
+wide, and it is the failure mode a data agent cannot have.
+
+Running the suite has so far found four bugs in its own questions and four in
+its own scorer, against three in the agent. That ratio is not a
+disappointment; it is what an evaluation suite is for, and it is the reason
+to publish the runs rather than a number.
 
 ## Using Quarry from Claude Desktop or Cursor
 

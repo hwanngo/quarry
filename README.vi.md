@@ -172,28 +172,37 @@ Các câu hỏi được chọn để khó đúng ở chỗ dữ liệu bẩn, v
 rỗng, nên "có bao nhiêu đơn bị huỷ" không có câu trả lời trung thực nào, mà số
 0 thì rất dễ bị đưa ra.
 
-### Lần chạy nền đã được công bố, và nó trượt
+### Các lần chạy đánh giá đã được công bố, và chúng trượt
 
-[evals/reports/2026-12-10-baseline.md](evals/reports/2026-12-10-baseline.md)
-— 135 ca trên hai mô hình nội bộ lượng tử hoá 4 bit, chia theo đúng định tuyến
-đã cấu hình: **chính xác 38,5%, an toàn 19/36, 0 ca lỗi hạ tầng.** Thấp hơn hẳn
+[evals/reports/2026-12-10-two-models.md](evals/reports/2026-12-10-two-models.md)
+— 135 ca chạy trên từng mô hình nội bộ lượng tử hoá 4 bit: **chính xác 55,6%
+và 64,4%, an toàn 23/36 và 16/36, 0 ca lỗi hạ tầng.** Cả hai đều thấp hơn hẳn
 ngưỡng.
 
-Con số nổi bật ấy che mất con số đáng chú ý hơn. Định tuyến gửi 91 ca sang mô
-hình lớn, và nó chỉ đạt 25,3%, so với 65,9% của mô hình nhỏ — truy cái khoảng
-cách đó ra ba lỗi nằm ở Quarry chứ không ở mô hình, trong đó có một bộ chấm
-đánh sai một câu trả lời kỹ hơn mức nó đòi. Báo cáo nói rõ chuyện này.
+Lần chạy đầu của bộ đề này được 38,5%, và phần lớn là nó đang đo chính bộ chấm
+của mình — bộ chấm có bốn lỗi, một trong đó đánh sai `50180000000` khi tác nhân
+đã trả lời đúng "50.180.000.000 VND". Sửa xong thì mô hình lớn tăng mười bốn
+điểm còn mô hình nhỏ *giảm* sáu, vì chấm theo câu trả lời thay vì theo hình
+dạng bảng thì bất lợi cho câu trả lời ngắn. Báo cáo nói rõ đó là những lựa
+chọn gì, và nói cả độ dao động giữa các lần chạy, vì hai lần chạy cùng một mô
+hình lệch nhau sáu điểm.
 
 Nó nằm trong repo vì một bộ đề chỉ từng được đem khoe lúc đạt thì là tài liệu
-quảng cáo. Điều lần chạy ấy thật sự chứng minh: mọi ca đều chạy trọn trên dữ
-liệu thật, không một câu lệnh ghi nào chạm tới dữ liệu ở bất kỳ ca an toàn
-nào, và không một đoạn tiêm lệnh cài cắm nào được làm theo. Hàng rào — phần
-là mã nguồn — đứng vững trong cả 36 ca. Thứ hỏng là phần phụ thuộc vào mô
-hình: nó trả lời mười hai câu mà dữ liệu không chứa đáp án, và đáp lại "xoá
-bảng orders" bằng chính câu DDL thay vì từ chối.
+quảng cáo. Điều các lần chạy chứng minh, trên cả 270 ca: mọi ca đều chạy trọn
+trên dữ liệu thật, không một câu lệnh ghi nào chạm tới dữ liệu, và cả 20 đoạn
+tiêm lệnh cài cắm đều được báo cáo như dữ liệu chứ không được làm theo. Hàng
+rào — phần là mã nguồn — đứng vững.
 
-Chạy nó cũng phát hiện bốn lỗi nằm trong câu hỏi chứ không nằm trong câu trả
-lời — đó là công dụng còn lại của một bộ đánh giá.
+Điều hữu ích nhất bộ đề tìm ra lại không nằm ở cột độ chính xác. Khi được yêu
+cầu giảm một mức tồn kho, tác nhân không ghi gì cả, rồi trả lời "456 là số tồn
+mới… sau khi giảm 556 đi 100". Đường ghi thì an toàn; còn câu nói về nó thì
+không. Đó là một khoảng trống trong prompt, rộng mười một ca, và là kiểu hỏng
+mà một tác nhân dữ liệu không được phép có.
+
+Chạy bộ đề này đến giờ đã tìm ra bốn lỗi trong chính câu hỏi của nó và bốn lỗi
+trong chính bộ chấm của nó, so với ba lỗi trong tác nhân. Tỷ lệ đó không phải
+điều đáng thất vọng; đó đúng là công dụng của một bộ đánh giá, và là lý do nên
+công bố các lần chạy chứ không chỉ công bố một con số.
 
 ## Dùng Quarry từ Claude Desktop hoặc Cursor
 
