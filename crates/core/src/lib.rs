@@ -26,6 +26,6 @@ pub use llm::{ChatRequest, ChatResponse, FinishReason, StreamEvent, ToolChoice, 
 pub use message::{ContentBlock, Message, Role, ToolCall, ToolResult};
 pub use result::{Column, ColumnKind, QueryResult, Value};
 pub use traits::{
-    ColumnDescriptor, Connector, LlmProvider, TableDescriptor, Tool, ToolContext, ToolDecl,
-    ToolOutput,
+    ColumnDescriptor, Connector, LlmProvider, OutputAppend, OutputStore, TableDescriptor, Tool,
+    ToolContext, ToolDecl, ToolOutput,
 };

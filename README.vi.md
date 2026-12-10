@@ -26,12 +26,13 @@ tác nhân đã làm, và chi phí. Khi nó sai, bạn thấy được sai ở �
   Google Sheets, REST endpoint
 - **Cho xem toàn bộ quá trình** — câu SQL, dữ liệu, bước truy hồi, mô hình nào
   được chọn và vì sao, cả những lần thất bại và sửa lại
-- **Không thể thay đổi dữ liệu của bạn.** Mọi surface đều chỉ đăng ký công cụ
-  đọc, nên không có gì để phê duyệt: thao tác ghi bị chặn ở tầng SQL và tác
-  nhân không có công cụ ghi nào để gọi. Đường phê duyệt — một công cụ dừng lần
-  chạy lại, ghi đúng thay đổi được đề xuất, rồi chờ một con người — đã dựng và
-  đã có test, nhưng chưa có gì nối vào, nên hãy coi nó là *chưa chạm tới* chứ
-  không phải *đã chứng minh*
+- **Không bao giờ sửa dữ liệu của bạn, và chỉ ghi vào nơi bạn đã cho phép.**
+  Nguồn mà nó đọc vẫn ở chế độ chỉ đọc ngay tại server. Khi chưa khai
+  `outputs.targets` — tức mặc định — tác nhân không được cấp công cụ ghi nào
+  cả, nên không có gì để đề xuất. Khai một đích thì nó có thể đề xuất, và việc
+  đó dừng lần chạy lại để chờ một con người; hàng ghi rơi vào bảng của chính
+  Quarry, không bao giờ vào warehouse của bạn. Chưa có màn hình nào để đọc
+  những hàng đó, chỉ có `GET /api/outputs`
 - **Song ngữ Việt – Anh** xuyên suốt, kể cả thông báo lỗi, định dạng số và mô
   tả cấu trúc dữ liệu
 - **Chạy hoàn toàn trên máy của bạn** — trỏ vào llama.cpp, Ollama hay vLLM là

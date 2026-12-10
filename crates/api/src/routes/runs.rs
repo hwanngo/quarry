@@ -137,7 +137,20 @@ pub async fn ask(
         policy,
         state.config.limits.model_preview_rows,
     ));
-    let registry = ToolRegistry::new().with(quarry_agent::tools::read_tools(sql_ctx.clone()));
+    let mut registry = ToolRegistry::new().with(quarry_agent::tools::read_tools(sql_ctx.clone()));
+    // The write tool exists only if an operator named a destination. With
+    // none configured the model is never offered one, so nothing can be
+    // proposed and the approval screen stays empty — which is the state every
+    // deployment starts in.
+    if !state.config.outputs.targets.is_empty() {
+        registry.add(std::sync::Arc::new(
+            quarry_agent::tools::write::AppendRows::new(
+                crate::outputs::PgOutputStore::new(state.db.clone()),
+                state.config.outputs.targets.clone(),
+                state.config.outputs.max_rows_per_action,
+            ),
+        ));
+    }
 
     let conversation_id = ensure_conversation(&state, &identity, source_id, &req).await?;
     let history = conversation_history(&state, conversation_id).await?;
@@ -397,7 +410,7 @@ async fn persist(state: AppState, mut rx: mpsc::Receiver<AgentEvent>) {
                 payload,
             } => {
                 let Some(id) = run_id else { continue };
-                let _ = sqlx::query(
+                let stored = sqlx::query(
                     "INSERT INTO pending_actions \
                        (id, workspace_id, run_id, tool, summary, payload, status) \
                      SELECT $1, workspace_id, $2, $3, $4, $5, 'pending' \
@@ -410,6 +423,24 @@ async fn persist(state: AppState, mut rx: mpsc::Receiver<AgentEvent>) {
                 .bind(payload)
                 .execute(&state.db)
                 .await;
+                // Not discarded. The user has already been told the run is
+                // waiting for an approval; if this row is missing there is
+                // nothing to approve and no way to find out why, so the one
+                // thing this task can still do is say so loudly.
+                match stored {
+                    Ok(done) if done.rows_affected() == 0 => tracing::error!(
+                        %action_id,
+                        run_id = %id,
+                        "no pending action was recorded: the run row was not found"
+                    ),
+                    Err(e) => tracing::error!(
+                        %action_id,
+                        run_id = %id,
+                        error = %e,
+                        "could not record a pending action; the approval cannot be given"
+                    ),
+                    Ok(_) => {}
+                }
             }
             AgentEvent::Finished(outcome) => {
                 finish_run(&state, outcome, &answer).await;

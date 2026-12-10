@@ -50,12 +50,13 @@ and correct it, which teaches the system.
   Google Sheets, REST endpoints
 - **Shows its work** — the SQL, the rows, the retrieval, the model chosen and
   why, the failures and the repairs
-- **Cannot change your data.** Every surface registers read-only tools, so
-  there is nothing to approve: writes are refused at the SQL layer and the
-  agent has no write tool to call. The approval path — a tool that stops the
-  run, records the exact change, and waits for a person — is built and
-  tested, but nothing is wired to it yet, so treat it as unreached rather
-  than proven
+- **Never changes your data, and writes only where you said it may.** The
+  source it reads stays read-only at the server. With no `outputs.targets`
+  configured — the default — the agent is not given a write tool at all, so
+  nothing can be proposed. Name a destination and it can propose one, which
+  stops the run and waits for a person; the row lands in Quarry's own table
+  and never in your warehouse. There is no screen for reading those rows
+  yet, only `GET /api/outputs`
 - **Speaks English and Vietnamese** throughout, including error messages,
   number formatting and schema descriptions
 - **Runs entirely on your hardware** — point it at llama.cpp, Ollama or vLLM

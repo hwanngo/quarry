@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 
 use crate::error::Result;
-use crate::ids::{RunId, SourceId, WorkspaceId};
+use crate::ids::{ActionId, RunId, SourceId, WorkspaceId};
 use crate::llm::{ChatRequest, ChatResponse, StreamEvent};
 use crate::result::QueryResult;
 
@@ -157,6 +157,38 @@ pub struct ToolContext {
     pub locale: String,
     pub row_limit: usize,
     pub timeout_ms: u64,
+}
+
+/// Where an approved write lands.
+///
+/// Separate from `Connector` on purpose. A connector reads a customer's data
+/// and the Postgres one holds every connection read-only at the server; giving
+/// that trait a write method would put the two capabilities behind one object
+/// and invite exactly the mistake this design is avoiding. Rows go to
+/// Quarry's own store instead.
+#[async_trait]
+pub trait OutputStore: Send + Sync + std::fmt::Debug {
+    /// Append rows to an allowlisted destination. Returns how many landed.
+    ///
+    /// Called only after a person approved, with the payload that was stored
+    /// when the action was proposed — so what is written is what was shown.
+    async fn append(&self, append: OutputAppend) -> Result<u64>;
+}
+
+/// One approved append.
+///
+/// Owned rather than borrowed: it is built once, at the moment of approval,
+/// and the rows are cloned on their way into the store anyway. Borrowing here
+/// bought nothing and made the trait awkward to implement.
+#[derive(Debug)]
+pub struct OutputAppend {
+    pub workspace_id: WorkspaceId,
+    pub run_id: RunId,
+    pub action_id: ActionId,
+    /// The allowlisted destination name. Not a table name: nothing a model or
+    /// an approver sends chooses where this is written.
+    pub target: String,
+    pub rows: Vec<serde_json::Map<String, serde_json::Value>>,
 }
 
 #[async_trait]

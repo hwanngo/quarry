@@ -156,8 +156,9 @@ mod tests {
     fn adding_a_write_tool_changes_what_the_prompt_must_explain() {
         let mut r = registry();
         r.add(Arc::new(crate::tools::write::AppendRows::new(
-            Arc::new(NullConnector),
+            Arc::new(crate::tools::sql::tests_support::RecordingStore::default()),
             vec!["forecast".into()],
+            500,
         )));
         assert!(r.has_write_tools());
     }

@@ -91,7 +91,7 @@ pub async fn approve(
     let claimed = sqlx::query(
         "UPDATE pending_actions SET status = 'approved', decided_by = $3, decided_at = now() \
           WHERE id = $1 AND workspace_id = $2 AND status = 'pending' \
-        RETURNING tool, payload",
+        RETURNING tool, payload, run_id",
     )
     .bind(id)
     .bind(identity.workspace_id.as_uuid())
@@ -119,10 +119,16 @@ pub async fn approve(
     let tool: String = row.try_get("tool")?;
     let payload: serde_json::Value = row.try_get("payload")?;
 
-    // Execution is per-tool and only the write tools reach here. None of the
-    // shipped connectors can write yet, so this records the refusal rather
-    // than claiming success.
-    let result = execute(&state, &tool, &payload).await;
+    let run_id: uuid::Uuid = row.try_get("run_id")?;
+    // Who this write is attributed to comes from the approval record, not
+    // from the payload and not from the request: the payload says what to
+    // write, the row says whose decision it was.
+    let who = quarry_agent::tools::write::Approved {
+        workspace_id: identity.workspace_id,
+        run_id: quarry_core::RunId::from(run_id),
+        action_id: quarry_core::ActionId::from(id),
+    };
+    let result = execute(&state, &tool, &payload, &who).await;
 
     match result {
         Ok(detail) => {
@@ -194,16 +200,35 @@ pub struct RejectRequest {
 }
 
 /// Carry out an approved action.
+/// Perform the stored payload.
+///
+/// The allowlist is re-checked inside the tool, against this process's own
+/// config, so an action proposed while a target was configured cannot be
+/// approved into a write after the operator removed it. The approver does not
+/// get to decide that, and neither does the payload.
 async fn execute(
-    _state: &AppState,
+    state: &AppState,
     tool: &str,
-    _payload: &serde_json::Value,
+    payload: &serde_json::Value,
+    who: &quarry_agent::tools::write::Approved,
 ) -> quarry_core::Result<String> {
+    use quarry_agent::tools::write::WriteTool;
     match tool {
-        "append_rows" => Err(QuarryError::new(ErrorCode::WriteNotSupported).detail(
-            "no connector in this build can write; the approval was recorded but \
-             nothing was changed",
-        )),
+        "append_rows" => {
+            if state.config.outputs.targets.is_empty() {
+                return Err(QuarryError::new(ErrorCode::WriteNotSupported).detail(
+                    "no output target is configured, so nothing may be written; \
+                     the approval was recorded and nothing changed",
+                ));
+            }
+            quarry_agent::tools::write::AppendRows::new(
+                crate::outputs::PgOutputStore::new(state.db.clone()),
+                state.config.outputs.targets.clone(),
+                state.config.outputs.max_rows_per_action,
+            )
+            .execute(payload, who)
+            .await
+        }
         other => Err(QuarryError::new(ErrorCode::ToolNotFound).param("tool", other)),
     }
 }

@@ -576,6 +576,45 @@ pub struct Config {
     pub cache: CacheConfig,
     #[serde(default)]
     pub server: ServerConfig,
+    #[serde(default)]
+    pub outputs: OutputConfig,
+}
+
+/// Where an approved write may land.
+///
+/// Empty by default, and that is the whole safety story: with no target
+/// named, no write tool is registered, so the model is not offered one and
+/// nothing can be proposed. Turning this on is an operator's deliberate act,
+/// and even then the write stops for a person.
+///
+/// A target is a name, not a table. Rows land in Quarry's own
+/// `agent_outputs`, never in the source being read — the Postgres connector
+/// holds every connection read-only at the server and that does not change.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OutputConfig {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<String>,
+    /// The most rows one approval may carry. A person asked to approve forty
+    /// thousand rows is not reviewing anything.
+    #[serde(default = "default_max_rows_per_action")]
+    pub max_rows_per_action: usize,
+}
+
+fn default_max_rows_per_action() -> usize {
+    500
+}
+
+// Written out rather than derived: `#[derive(Default)]` ignores serde's
+// `default = ...`, so a derived one would hand back a cap of zero and refuse
+// every write, which is the sort of thing that looks like a feature not
+// working rather than a bug.
+impl Default for OutputConfig {
+    fn default() -> Self {
+        Self {
+            targets: Vec::new(),
+            max_rows_per_action: default_max_rows_per_action(),
+        }
+    }
 }
 
 impl Config {
@@ -688,6 +727,21 @@ impl Config {
             }
             if h.run.max_output_bytes == 0 {
                 return bad("max_output_bytes must be at least 1".into());
+            }
+        }
+
+        if !self.outputs.targets.is_empty() {
+            if self.outputs.max_rows_per_action == 0 {
+                return Err(QuarryError::new(ErrorCode::ConfigInvalid).detail(
+                    "outputs.max_rows_per_action is 0, which would refuse every write; \
+                     remove outputs.targets instead if that is what you meant",
+                ));
+            }
+            for target in &self.outputs.targets {
+                if target.trim().is_empty() {
+                    return Err(QuarryError::new(ErrorCode::ConfigInvalid)
+                        .detail("an output target cannot be an empty name"));
+                }
             }
         }
 

@@ -17,6 +17,7 @@ Both halves matter.
 | One workspace reads another's data | `workspace_id` bound in middleware | A database user with cross-schema rights |
 | Credentials readable at rest | AES-256-GCM, key from the environment | An attacker who already has the key |
 | A query exhausts the database | Row cap and statement timeout in the AST | A query that is cheap per row and matches many |
+| An approved write goes somewhere nobody allowed | Allowlist checked at proposal and again at execution, against the running config | A destination an operator allowlisted by mistake |
 | The answer says a change happened that did not | The prompt, and eleven evaluation cases that assert it | Anything the model decides to phrase its own way — this one is a mitigation, not a control |
 
 ## SQL guardrails
@@ -79,6 +80,49 @@ reason.
 A deployment that wants a fourth layer — a classifier, a blocklist, a rule of
 its own — adds one as a hook; see the next section. Quarry ships none,
 because a rule invented here would be guesswork about your data.
+
+## Approved writes
+
+The agent cannot change the data it reads. That is not a policy, it is the
+connection: the Postgres connector runs `SET default_transaction_read_only =
+on` on every connection, so the server refuses a write before any of Quarry's
+own checks are reached.
+
+An approved write therefore goes somewhere else — Quarry's own
+`agent_outputs` table. This is a deliberate narrowing. A second, writable pool
+into a customer's warehouse would have made for a better demo and would have
+traded away the one promise this project is actually arguing.
+
+Four things have to be true before a row exists:
+
+1. **An operator named a destination.** `outputs.targets` is empty by default,
+   and with it empty the write tool is never registered — so the model is not
+   told the capability exists and cannot propose anything. This is the state
+   every deployment starts in.
+2. **The model proposed, which performs nothing.** Calling `append_rows`
+   records a `pending_actions` row carrying the exact payload and stops the
+   run with `ApprovalRequired`. A destination that is not on the allowlist is
+   refused here, before a person is ever asked: the approval dialog must not
+   be the first line of defence. That refusal ends the run rather than going
+   back to the model, because retrying would let it try destinations until one
+   worked.
+3. **A person approved it.** `POST /api/actions/{id}/approve` takes an id and
+   nothing else. What executes is the stored payload, so approving cannot
+   substitute a different one. The allowlist is checked again at this point
+   against the running config, so an action proposed while a target was
+   configured cannot be approved into a write after the operator removed it.
+4. **The row is attributed to that decision.** `workspace_id`, `run_id` and
+   `action_id` are read from the `pending_actions` row, never from the
+   payload or the request — "who approved this" is the first question anyone
+   asks of a row here.
+
+Read them back at `GET /api/outputs`, optionally `?target=`. There is no
+screen for them yet.
+
+What this does not do: it does not write to Google Sheets. The Sheets
+connector authenticates with an API key, which Google only accepts for
+reading; writing needs OAuth or a service account. Rather than ship a code
+path I could not run, that is left undone and said so here.
 
 ## Your own guardrails, as programs
 

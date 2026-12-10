@@ -13,6 +13,7 @@
 
 pub mod auth;
 pub mod error;
+pub mod outputs;
 pub mod routes;
 pub mod sse;
 pub mod state;
@@ -64,6 +65,7 @@ pub fn app(state: AppState) -> Router {
         .route("/api/runs/{id}/export", get(routes::runs::export))
         .route("/api/runs/{id}/feedback", post(routes::runs::feedback))
         .route("/api/actions", get(routes::actions::list))
+        .route("/api/outputs", get(routes::outputs::list))
         .route("/api/actions/{id}/approve", post(routes::actions::approve))
         .route("/api/actions/{id}/reject", post(routes::actions::reject))
         .route(

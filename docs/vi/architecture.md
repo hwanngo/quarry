@@ -95,8 +95,9 @@ nên nó không trượt.
   │    ├─ nó trả lời                       → xong
   │    ├─ nó gọi công cụ đọc               → chạy qua sandbox, đưa kết quả về
   │    ├─ nó gọi công cụ ghi               → dừng, ghi một thao tác chờ duyệt
-  │                                          (đã dựng và có test; nhưng chưa
-  │                                           surface nào đăng ký công cụ ghi)
+  │                                          (chỉ khi đã khai outputs.targets;
+  │                                           mặc định rỗng, nên không có công
+  │                                           cụ ghi nào được cấp)
   │    └─ công cụ lỗi                      → đưa lỗi về, để nó tự sửa
   └────┘
   giới hạn bởi: số bước · ngân sách token · đồng hồ · số lần lỗi lặp lại

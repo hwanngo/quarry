@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 quarry-core.workspace = true
+async-trait.workspace = true
 quarry-llm.workspace = true
 quarry-sandbox.workspace = true
 quarry-connectors.workspace = true

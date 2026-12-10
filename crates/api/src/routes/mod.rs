@@ -3,6 +3,7 @@
 pub mod actions;
 pub mod auth;
 pub mod health;
+pub mod outputs;
 pub mod runs;
 pub mod sources;
 pub mod usage;

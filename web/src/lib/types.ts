@@ -140,6 +140,19 @@ export interface RunSummary {
   created_at: string
 }
 
+/// A row an approved write produced. Read-only: these are created by the
+/// approval endpoint and by nothing else.
+export interface AgentOutput {
+  id: string
+  workspace_id: string
+  run_id: string
+  /** Which approval let this row exist. */
+  action_id: string
+  target: string
+  row_data: Record<string, unknown>
+  created_at: string
+}
+
 export interface PendingAction {
   id: string
   run_id: string

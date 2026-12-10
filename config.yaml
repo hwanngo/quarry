@@ -131,3 +131,23 @@ server:
   default_locale: en-US
   rate_limit_rpm: 60
   daily_question_cap: 0      # the public demo sets this
+
+# Where an approved write may land.
+#
+# Empty, and that is the safety story: with no target named, no write tool is
+# registered, so the model is never offered one and nothing can be proposed.
+# The approval screen stays empty because there is nothing to approve.
+#
+# A target is a name, not a table. Rows land in Quarry's own `agent_outputs`,
+# never in the source being read — the Postgres connector holds every
+# connection read-only at the server and that does not change. Read them back
+# at GET /api/outputs.
+#
+# Even with a target configured, a write still stops for a person: the model
+# can only propose, and `POST /api/actions/{id}/approve` is what executes the
+# payload that was shown.
+outputs:
+  targets: []
+  # The most rows one approval may carry. Someone asked to approve forty
+  # thousand rows is not reviewing anything.
+  max_rows_per_action: 500

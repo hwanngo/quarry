@@ -1,5 +1,6 @@
 import type { ApiErrorBody } from '@/i18n'
 import type {
+  AgentOutput,
   Me,
   SourceConfigInput,
   PendingAction,
@@ -163,6 +164,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ reason }),
     }),
+
+  /** What approved writes produced. There is no screen for these yet. */
+  outputs: (target?: string) =>
+    request<AgentOutput[]>(`/api/outputs${target ? `?target=${encodeURIComponent(target)}` : ''}`),
 
   usage: (days = 30) => request<UsageReport>(`/api/usage?days=${days}`),
 }

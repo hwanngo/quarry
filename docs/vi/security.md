@@ -17,6 +17,7 @@ cơ sở dữ liệu ấy. Cả hai nửa đều đáng kể.
 | Workspace này đọc dữ liệu workspace kia | `workspace_id` bind ở middleware | Tài khoản CSDL có quyền xuyên schema |
 | Đọc được thông tin đăng nhập khi lưu | AES-256-GCM, khoá lấy từ biến môi trường | Kẻ tấn công đã có khoá |
 | Truy vấn vắt kiệt cơ sở dữ liệu | Giới hạn dòng và thời gian, áp trên cây | Câu rẻ trên mỗi dòng nhưng khớp rất nhiều dòng |
+| Thao tác ghi đã duyệt đi tới nơi không ai cho phép | Allowlist kiểm lúc đề xuất và kiểm lại lúc thực thi, dựa trên cấu hình đang chạy | Một đích mà người vận hành tự khai sai |
 | Câu trả lời nói một thay đổi đã xảy ra trong khi không | Câu prompt, cùng mười một ca đánh giá khẳng định điều đó | Bất cứ cách diễn đạt nào mô hình tự chọn — hàng này là biện pháp giảm thiểu, không phải biện pháp kiểm soát |
 
 ## Hàng rào SQL
@@ -81,6 +82,48 @@ thiểu, đúng vì lẽ đó.
 Nơi nào muốn thêm lớp thứ tư — một classifier, một danh sách chặn, một luật
 riêng — thì gắn vào bằng hook; xem mục ngay dưới. Quarry không kèm sẵn luật
 nào, vì một luật nghĩ ra ở đây chỉ là phỏng đoán về dữ liệu của bạn.
+
+## Thao tác ghi đã được phê duyệt
+
+Tác nhân không thể sửa dữ liệu mà nó đọc. Đó không phải một chính sách, đó là
+chính kết nối: connector Postgres chạy `SET default_transaction_read_only = on`
+trên mọi kết nối, nên server từ chối thao tác ghi trước khi tới được bất kỳ
+kiểm tra nào của Quarry.
+
+Vì vậy một thao tác ghi đã duyệt sẽ đi chỗ khác — bảng `agent_outputs` của
+chính Quarry. Đây là một sự thu hẹp có chủ ý. Một pool thứ hai có quyền ghi vào
+warehouse của khách hàng sẽ cho một bản demo đẹp hơn, và sẽ đánh đổi mất đúng
+lời hứa mà dự án này đang lập luận.
+
+Bốn điều phải đúng trước khi một hàng tồn tại:
+
+1. **Người vận hành đã khai một đích.** `outputs.targets` mặc định rỗng, và khi
+   rỗng thì công cụ ghi không được đăng ký — mô hình không được cho biết là có
+   khả năng đó và không thể đề xuất gì. Đây là trạng thái khởi đầu của mọi lần
+   triển khai.
+2. **Mô hình đề xuất, và việc đó không thực hiện gì cả.** Gọi `append_rows` ghi
+   một hàng `pending_actions` mang theo đúng payload rồi dừng lần chạy với
+   `ApprovalRequired`. Một đích không có trong allowlist bị từ chối ngay tại
+   đây, trước khi có ai được hỏi: hộp thoại phê duyệt không được là phòng tuyến
+   đầu tiên. Lần từ chối đó *kết thúc* lần chạy chứ không trả lại cho mô hình,
+   vì cho thử lại nghĩa là cho nó dò từng đích đến khi gặp một đích được phép.
+3. **Một con người đã duyệt.** `POST /api/actions/{id}/approve` chỉ nhận một id
+   và không gì khác. Thứ được thực thi là payload đã lưu, nên việc duyệt không
+   thể thay bằng payload khác. Allowlist được kiểm **lại** ở bước này, dựa trên
+   cấu hình đang chạy, nên một thao tác được đề xuất khi đích còn trong cấu hình
+   không thể được duyệt thành một lần ghi sau khi người vận hành bỏ đích đó ra.
+4. **Hàng ghi được quy cho đúng quyết định đó.** `workspace_id`, `run_id` và
+   `action_id` đọc từ hàng `pending_actions`, không bao giờ từ payload hay từ
+   request — "ai đã duyệt cái này" là câu hỏi đầu tiên bất cứ ai cũng đặt ra
+   với một hàng ở đây.
+
+Đọc lại tại `GET /api/outputs`, có thể thêm `?target=`. Chưa có màn hình nào
+cho chúng.
+
+Điều này **không** làm: nó không ghi vào Google Sheets. Connector Sheets xác
+thực bằng API key, mà Google chỉ nhận API key cho việc đọc; muốn ghi thì cần
+OAuth hoặc service account. Thay vì giao một nhánh mã tôi chưa từng chạy được,
+phần đó để lại chưa làm và được nói rõ ở đây.
 
 ## Hàng rào của riêng bạn, dưới dạng chương trình
 

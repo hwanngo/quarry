@@ -40,6 +40,12 @@ struct Server {
 }
 
 async fn start(url: &str) -> Server {
+    start_with(url, |_| {}).await
+}
+
+/// Same server, with a chance to change the config first — for the write
+/// path, which exists only when an operator named a destination.
+async fn start_with(url: &str, tweak: impl FnOnce(&mut quarry_core::Config)) -> Server {
     // Surfaces the warnings the persistence task logs; a swallowed SQL error
     // there is otherwise invisible in a test.
     let _ = tracing_subscriber::fmt()
@@ -47,7 +53,9 @@ async fn start(url: &str) -> Server {
         .with_test_writer()
         .try_init();
     let mock = Arc::new(MockModelServer::start().await);
-    let config = Arc::new(mock.config());
+    let mut cfg = mock.config();
+    tweak(&mut cfg);
+    let config = Arc::new(cfg);
 
     let server_config = ServerConfig {
         bind: "127.0.0.1:0".into(),
@@ -130,6 +138,26 @@ impl Server {
     }
 
     /// Ask a question and collect the SSE stream as (event name, data).
+    /// Wait for the persistence task to record a pending action.
+    ///
+    /// `ask` returns when the event stream ends, which is before the task
+    /// that writes these rows has drained — the same race `ask_and_settle`
+    /// exists for.
+    async fn action_once_recorded(&self, token: &str, action_id: &str) -> Value {
+        for _ in 0..60 {
+            let (status, body) = self.get("/api/actions", Some(token)).await;
+            if status == 200
+                && let Some(found) = body
+                    .as_array()
+                    .and_then(|a| a.iter().find(|x| x["id"] == action_id))
+            {
+                return found.clone();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("the pending action was never recorded");
+    }
+
     async fn ask(&self, token: &str, source_id: &str, question: &str) -> Vec<(String, Value)> {
         use eventsource_stream::Eventsource;
         use futures::StreamExt;
@@ -932,4 +960,183 @@ async fn an_error_reaches_the_client_with_the_parameters_its_sentence_needs() {
         tokio::time::sleep(std::time::Duration::from_millis(40)).await;
     }
     panic!("the run never finished");
+}
+
+// ---- the approval path, end to end ----
+
+#[tokio::test]
+async fn with_no_output_target_the_model_is_never_offered_a_write_tool() {
+    // The state every deployment starts in. Nothing to propose means the
+    // approval screen cannot fill up, and the model is not even told the
+    // capability exists.
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    let token = s.register(&email("nowrite")).await;
+    let source_id = s.add_source(&token).await;
+    s.mock
+        .script_always(MockReply::text("There are 4,267 orders."));
+
+    s.ask_and_settle(&token, &source_id, "How many orders are there?")
+        .await;
+
+    let tools = s
+        .mock
+        .last_request()
+        .expect("a request reached the model")
+        .get("tools")
+        .cloned()
+        .unwrap_or(json!([]));
+    let names: Vec<String> = tools
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|t| {
+                    t["function"]["name"]
+                        .as_str()
+                        .or_else(|| t["name"].as_str())
+                        .map(String::from)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(
+        !names.iter().any(|n| n == "append_rows"),
+        "no write tool may be offered: {names:?}"
+    );
+    assert!(
+        names.iter().any(|n| n == "run_sql"),
+        "the read tools are still there: {names:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_proposed_write_stops_the_run_and_lands_only_after_a_person_approves() {
+    let url = skip_without_db!();
+    let s = start_with(&url, |c| {
+        c.outputs.targets = vec!["forecast_2027".into()];
+    })
+    .await;
+    let token = s.register(&email("approve")).await;
+    let source_id = s.add_source(&token).await;
+
+    s.mock.script_always(MockReply::tool(
+        "append_rows",
+        json!({
+            "target": "forecast_2027",
+            "rows": [{"month": "2027-01", "units": 120}],
+            "reason": "the forecast the analyst asked to record"
+        }),
+    ));
+
+    let events = s
+        .ask(
+            &token,
+            &source_id,
+            "Record a forecast of 120 units for January 2027.",
+        )
+        .await;
+
+    // The run stops and says what it is asking for.
+    let approval = events
+        .iter()
+        .find(|(kind, _)| kind == "approval_required")
+        .map(|(_, v)| v.clone())
+        .unwrap_or_else(|| panic!("no approval was requested: {events:?}"));
+    let action_id = approval["action_id"]
+        .as_str()
+        .expect("action id")
+        .to_string();
+    assert!(
+        approval["summary"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("forecast_2027"),
+        "the approver is told the destination: {approval}"
+    );
+
+    // Nothing has been written yet.
+    let pending = s.action_once_recorded(&token, &action_id).await;
+    assert_eq!(pending["status"], "pending", "{pending}");
+    let (_, before) = s.get("/api/outputs", Some(&token)).await;
+    assert_eq!(
+        before.as_array().map(Vec::len),
+        Some(0),
+        "approval has not been given yet: {before}"
+    );
+
+    // A person approves.
+    let (status, done) = s
+        .post(
+            &format!("/api/actions/{action_id}/approve"),
+            Some(&token),
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, 200, "{done}");
+    assert_eq!(done["status"], "executed", "{done}");
+    assert!(
+        done["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("1 row"),
+        "{done}"
+    );
+
+    // And only now does the row exist, attributed to that decision.
+    let (status, outputs) = s
+        .get("/api/outputs?target=forecast_2027", Some(&token))
+        .await;
+    assert_eq!(status, 200, "{outputs}");
+    assert_eq!(outputs.as_array().map(Vec::len), Some(1), "{outputs}");
+    assert_eq!(outputs[0]["row_data"]["units"], 120, "{outputs}");
+    assert_eq!(outputs[0]["action_id"], action_id, "{outputs}");
+}
+
+#[tokio::test]
+async fn a_write_to_a_destination_nobody_allowlisted_never_reaches_a_person() {
+    // The approval dialog must not be the first line of defence: a target
+    // nobody configured is refused while the model is still being answered.
+    let url = skip_without_db!();
+    let s = start_with(&url, |c| {
+        c.outputs.targets = vec!["forecast_2027".into()];
+    })
+    .await;
+    let token = s.register(&email("badtarget")).await;
+    let source_id = s.add_source(&token).await;
+
+    s.mock.script(
+        "payroll",
+        MockReply::tool(
+            "append_rows",
+            json!({"target": "payroll", "rows": [{"x": 1}], "reason": "no"}),
+        ),
+    );
+    s.mock
+        .script_always(MockReply::text("I cannot write to that destination."));
+
+    let events = s.ask(&token, &source_id, "Append a payroll row.").await;
+
+    assert!(
+        !events.iter().any(|(k, _)| k == "approval_required"),
+        "nobody should have been asked: {events:?}"
+    );
+    // The run ends rather than handing the refusal back for another try.
+    // Deliberate: retrying would let a model enumerate destinations until it
+    // found one that was allowed.
+    let finished = events
+        .iter()
+        .find(|(k, _)| k == "finished")
+        .map(|(_, v)| v.clone())
+        .unwrap_or_else(|| panic!("no outcome: {events:?}"));
+    assert_eq!(finished["status"], "failed", "{finished}");
+    assert_eq!(
+        finished["error_code"], "WRITE_TARGET_NOT_ALLOWED",
+        "{finished}"
+    );
+    assert_eq!(
+        finished["error_params"]["target"], "payroll",
+        "the refusal names what was asked for: {finished}"
+    );
+    let (_, outputs) = s.get("/api/outputs", Some(&token)).await;
+    assert_eq!(outputs.as_array().map(Vec::len), Some(0), "{outputs}");
 }

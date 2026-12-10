@@ -176,6 +176,22 @@ impl Tool for RunSql {
 pub mod tests_support {
     use super::*;
 
+    /// A store that remembers what it was asked to write, so a test can
+    /// assert that nothing reached it as well as that something did.
+    #[derive(Debug, Default)]
+    pub struct RecordingStore {
+        pub appends: std::sync::Mutex<Vec<quarry_core::OutputAppend>>,
+    }
+
+    #[async_trait::async_trait]
+    impl quarry_core::OutputStore for RecordingStore {
+        async fn append(&self, append: quarry_core::OutputAppend) -> quarry_core::Result<u64> {
+            let n = append.rows.len() as u64;
+            self.appends.lock().expect("not poisoned").push(append);
+            Ok(n)
+        }
+    }
+
     #[derive(Debug)]
     pub struct NullConnector;
 
