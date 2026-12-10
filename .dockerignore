@@ -1,0 +1,11 @@
+target/
+web/node_modules/
+web/dist/
+.git/
+.github/
+evals/datasets/
+*.md
+design-system/
+.env
+.env.*
+!.env.example

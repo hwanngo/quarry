@@ -1,0 +1,106 @@
+# Quarry on Kubernetes.
+#
+# Everything here assumes the thing being deployed is a tool that reaches into
+# a company's own database. So: no credentials in values, a read-only root
+# filesystem, and a default of one replica until you have read the note on
+# scaling below.
+
+image:
+  repository: ghcr.io/hwan/quarry
+  tag: ""          # defaults to the chart's appVersion
+  pullPolicy: IfNotPresent
+
+# One by default. Quarry is stateless — runs, approvals and the schema index
+# all live in Postgres — so more replicas work. But each one holds its own
+# connector pool to your database, so raise this and `postgresql.maxConnections`
+# on the SOURCE database together, or you will exhaust its connection limit
+# and blame Quarry.
+replicaCount: 1
+
+service:
+  type: ClusterIP
+  port: 8080
+
+ingress:
+  enabled: false
+  className: ""
+  annotations:
+    # A streamed answer takes 20-40 seconds against a local model, and the
+    # default 60s proxy read timeout cuts it off mid-sentence.
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
+    # SSE through a buffering proxy arrives all at once at the end, which
+    # defeats the point of streaming.
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+  hosts:
+    - host: quarry.internal
+      paths: [{ path: /, pathType: Prefix }]
+  tls: []
+
+# Secrets are referenced, never set here: a values file ends up in a git
+# repository, and these three are the keys to the kingdom.
+#
+#   kubectl create secret generic quarry \
+#     --from-literal=database-url='postgres://...' \
+#     --from-literal=jwt-secret="$(openssl rand -hex 32)" \
+#     --from-literal=encryption-key="$(openssl rand -base64 32)"
+existingSecret: quarry
+secretKeys:
+  databaseUrl: database-url
+  jwtSecret: jwt-secret
+  encryptionKey: encryption-key
+
+# Model endpoints and limits. Mounted as config.yaml.
+config:
+  models:
+    - name: fast
+      protocol: openai
+      base_url: http://llama.ai.svc.cluster.local:8000/v1
+      model: your-small-model
+      timeout_s: 600
+    - name: smart
+      protocol: openai
+      base_url: http://llama.ai.svc.cluster.local:8000/v1
+      model: your-large-model
+      timeout_s: 600
+  routing:
+    default: fast
+    hard_questions: smart
+  limits:
+    max_steps: 12
+    token_budget: 120000
+    wall_clock_s: 180
+    sql_row_limit: 5000
+    sql_timeout_ms: 15000
+
+# Closed by default. An open registration endpoint on an internal tool is how
+# a company ends up with an account it did not create.
+allowRegistration: false
+
+logLevel: info
+
+resources:
+  requests: { cpu: 250m, memory: 512Mi }
+  # No CPU limit: throttling an agent mid-stream shows up as a stalled answer,
+  # and the memory limit is the one that actually protects the node.
+  limits: { memory: 2Gi }
+
+# The container writes nothing to disk; DuckDB's scratch space is the one
+# exception and gets an emptyDir.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  fsGroup: 10001
+  seccompProfile: { type: RuntimeDefault }
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: { drop: [ALL] }
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# Mount a folder of CSVs or Parquet files as a source.
+extraVolumes: []
+extraVolumeMounts: []

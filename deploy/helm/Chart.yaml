@@ -1,0 +1,7 @@
+apiVersion: v2
+name: quarry
+description: Quarry — a self-hosted AI data agent
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords: [ai, agent, analytics, sql, self-hosted]

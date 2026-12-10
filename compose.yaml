@@ -1,0 +1,56 @@
+# `docker compose up` gives a working Quarry against the sample data.
+#
+# The model is NOT in here. Quarry talks to whatever OpenAI- or
+# Anthropic-compatible endpoint config.yaml points at — llama.cpp, Ollama,
+# vLLM, or a hosted API — and bundling one would make the image enormous and
+# the choice ours rather than yours.
+name: quarry
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: quarry
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-quarry}
+      POSTGRES_DB: quarry
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      # The server waits for this rather than racing it, which is why the
+      # first `up` on an empty volume works instead of crash-looping.
+      test: ['CMD-SHELL', 'pg_isready -U quarry -d quarry']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # Not published by default: the database is reachable from the server and
+    # from nowhere else. Uncomment to inspect it with your own client.
+    # ports: ['55432:5432']
+
+  server:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://quarry:${POSTGRES_PASSWORD:-quarry}@db:5432/quarry
+      # Both are required and have no defaults on purpose: a Quarry that
+      # starts with a well-known signing key is a Quarry anyone can sign a
+      # token for.
+      QUARRY_JWT_SECRET: ${QUARRY_JWT_SECRET:?set QUARRY_JWT_SECRET to 32+ random bytes}
+      QUARRY_ENCRYPTION_KEY: ${QUARRY_ENCRYPTION_KEY:?set QUARRY_ENCRYPTION_KEY to base64 of 32 random bytes}
+      QUARRY_ALLOW_REGISTRATION: ${QUARRY_ALLOW_REGISTRATION:-true}
+      QUARRY_LOG: ${QUARRY_LOG:-info}
+    ports:
+      - '${QUARRY_PORT:-8080}:8080'
+    volumes:
+      # Your own model endpoints and limits.
+      - ./config.yaml:/app/config.yaml:ro
+      # The sample datasets, so the demo source has something to read.
+      - ./evals/datasets:/data:ro
+    # host.docker.internal reaches a model running on the host (llama.cpp on
+    # localhost:11435, say) from inside the container.
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+
+volumes:
+  db:

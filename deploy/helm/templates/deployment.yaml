@@ -1,0 +1,105 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "quarry.fullname" . }}
+  labels: {{- include "quarry.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels: {{- include "quarry.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "quarry.selectorLabels" . | nindent 8 }}
+      annotations:
+        # Rolls the pods when the model config changes, instead of leaving
+        # them running the previous one until something else restarts them.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: quarry
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            - name: QUARRY_CONFIG
+              value: /config/config.yaml
+            - name: QUARRY_BIND
+              value: "0.0.0.0:8080"
+            - name: QUARRY_WEB_DIR
+              value: /app/web/dist
+            - name: QUARRY_LOG
+              value: {{ .Values.logLevel | quote }}
+            - name: QUARRY_ALLOW_REGISTRATION
+              value: {{ .Values.allowRegistration | quote }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret }}
+                  key: {{ .Values.secretKeys.databaseUrl }}
+            - name: QUARRY_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret }}
+                  key: {{ .Values.secretKeys.jwtSecret }}
+            - name: QUARRY_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret }}
+                  key: {{ .Values.secretKeys.encryptionKey }}
+          ports:
+            - name: http
+              containerPort: 8080
+          # Separate probes on purpose. Liveness only asks whether the process
+          # is up; readiness asks whether the database is reachable. A database
+          # blip should take the pod out of the Service, not restart it — a
+          # restart does not fix someone else's database and loses in-flight
+          # answers.
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 20
+            periodSeconds: 20
+            failureThreshold: 6
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          startupProbe:
+            # Migrations run at start-up, and the first one on an empty
+            # database is not instant.
+            httpGet: { path: /health, port: http }
+            failureThreshold: 30
+            periodSeconds: 5
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            # readOnlyRootFilesystem is on, and DuckDB spills to disk for a
+            # query larger than memory.
+            - name: scratch
+              mountPath: /tmp
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "quarry.fullname" . }}
+        - name: scratch
+          emptyDir: { sizeLimit: 2Gi }
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # A streamed answer is in flight for up to 40 seconds; cutting it at the
+      # default 30 would end a user's question mid-sentence on every deploy.
+      terminationGracePeriodSeconds: 60

@@ -9,9 +9,10 @@ which CI would have to arrange; plain SQL just runs.
 Column types are inferred from the data, so `sum(total_vnd)` works and dates
 sort correctly instead of everything landing in text.
 
-Usage: python3 scripts/gen_seed_sql.py
+Usage: python3 scripts/gen_seed_sql.py [--datasets evals/datasets]
 """
 
+import argparse
 import csv
 import re
 from pathlib import Path
@@ -141,7 +142,13 @@ def table_sql(name, header, rows, keys):
 
 
 def main():
-    for dataset in sorted(p for p in DATASETS.iterdir() if p.is_dir()):
+    ap = argparse.ArgumentParser(description=__doc__)
+    # So CI can regenerate into a scratch directory and diff against what is
+    # committed, rather than overwriting the repository to check it.
+    ap.add_argument("--datasets", default=DATASETS, type=Path)
+    args = ap.parse_args()
+
+    for dataset in sorted(p for p in args.datasets.iterdir() if p.is_dir()):
         keys = KEYS.get(dataset.name, {})
         parts = [
             f"-- Seed data for the `{dataset.name}` sample dataset.\n"
@@ -171,7 +178,12 @@ def main():
         target = dataset / "seed.sql"
         target.write_text("".join(parts), encoding="utf-8")
         size_kb = target.stat().st_size // 1024
-        print(f"{target.relative_to(ROOT)}  ({total} rows, {size_kb} KiB)")
+        try:
+            shown = target.relative_to(ROOT)
+        except ValueError:
+            # Regenerating into a scratch directory outside the repository.
+            shown = target
+        print(f"{shown}  ({total} rows, {size_kb} KiB)")
 
 
 if __name__ == "__main__":

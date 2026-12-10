@@ -1,0 +1,62 @@
+name: eval
+
+# Not on every push: a full run is 135 questions against a real model, which
+# costs either money or an hour of a self-hosted runner. Nightly and on
+# demand, with the result kept as an artifact so two runs can be compared.
+on:
+  schedule: [{ cron: '0 18 * * *' }]
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Pin a single model instead of using the configured routing
+        required: false
+      gate:
+        description: Minimum accuracy, e.g. 0.85
+        required: false
+        default: '0.85'
+
+concurrency:
+  group: eval
+  cancel-in-progress: false
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y build-essential cmake
+
+      - name: Check the question set before spending a model on it
+        # These need no model: ids unique, every reference query survives the
+        # guardrails, no vi-VN case written in English. A broken suite found
+        # here costs seconds instead of an hour.
+        run: cargo test -p quarry-eval
+
+      - run: cargo build --release --bin quarry-eval
+
+      - name: Run the suites
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          ./target/release/quarry-eval \
+            --config config.yaml \
+            --concurrency 4 \
+            ${{ inputs.model && format('--model {0}', inputs.model) || '' }} \
+            --gate ${{ inputs.gate || '0.85' }} \
+            --json reports/eval.json \
+            --markdown reports/eval.md
+
+      - name: Put the report in the job summary
+        if: always()
+        run: cat reports/eval.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-${{ github.run_number }}
+          path: reports/
+          retention-days: 90
