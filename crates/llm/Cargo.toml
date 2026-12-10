@@ -19,6 +19,7 @@ mock = ["dep:axum", "dep:tokio-stream"]
 
 [dependencies]
 quarry-core.workspace = true
+quarry-sandbox.workspace = true
 tokio = { workspace = true }
 serde_yaml_ng.workspace = true
 tracing-subscriber.workspace = true

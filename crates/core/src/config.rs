@@ -151,6 +151,92 @@ pub struct CliConfig {
     pub docker: Option<DockerConfig>,
 }
 
+/// When a guardrail hook runs.
+///
+/// Each stage sees a different thing and is useful for a different reason,
+/// so they are opt-in one at a time: a hook is a process spawn, and paying
+/// for one on every SQL statement to check something only the question
+/// needed is waste.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HookStage {
+    /// Before the run starts, on the user's question. For policy a model
+    /// should never be asked to apply — a topic the deployment will not
+    /// answer, a request that must go to a person.
+    Question,
+    /// Before a statement executes, after the AST guardrails have already
+    /// passed it. For rules those cannot express: a column no one may
+    /// read, a join the data agreement forbids, a cost ceiling.
+    Sql,
+    /// Before the answer reaches the user. The last place to catch
+    /// something that should not leave the building.
+    Answer,
+}
+
+impl HookStage {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Question => "question",
+            Self::Sql => "sql",
+            Self::Answer => "answer",
+        }
+    }
+}
+
+/// What a hook does when it cannot reach a verdict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnHookError {
+    /// Refuse the run. The default, because this is the whole point: a
+    /// guardrail that stops guarding when its script has a syntax error is
+    /// not a guardrail, it is a comment. A deployment that would rather
+    /// answer than be certain has to say so.
+    #[default]
+    Deny,
+    /// Let the run continue, and log it. For an advisory hook — something
+    /// that annotates or counts — where a failure is not a safety event.
+    Allow,
+}
+
+/// An operator's own guardrail, run as a program.
+///
+/// The AST guardrails and the prompt cover what Quarry can know about. A
+/// deployment knows things Quarry cannot: which columns its data agreement
+/// forbids joining, which questions must go to a person, what must never
+/// appear in an answer. This is where those go, in whatever language the
+/// operator already writes.
+///
+/// It is confined exactly as a CLI-backed model is — no shell, cleared
+/// environment, stdin only, killed on timeout — through the same code. One
+/// thing to be aware of: the payload carries the user's data (the question,
+/// the SQL, the answer), so a hook with network access can send it
+/// somewhere. It is the operator's own script, but it is worth knowing.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HookConfig {
+    /// Named in logs and in the error a refusal produces, so a denial can
+    /// be traced to the rule that made it.
+    pub name: String,
+    /// Which stages it runs at. Empty means it never runs, which the
+    /// config refuses rather than quietly accepting a hook that does
+    /// nothing.
+    pub stages: Vec<HookStage>,
+    /// How to run it. The same shape, and the same confinement, as a
+    /// CLI-backed model.
+    #[serde(flatten)]
+    pub run: CliConfig,
+    #[serde(default = "default_hook_timeout_ms")]
+    pub timeout_ms: u64,
+    #[serde(default)]
+    pub on_error: OnHookError,
+}
+
+fn default_hook_timeout_ms() -> u64 {
+    // A guardrail sits in the path of every answer. Seconds here are
+    // seconds the user waits, so the default is short enough to notice and
+    // long enough for a script that opens a file.
+    2_000
+}
+
 fn default_cli_env() -> Vec<String> {
     vec!["PATH".into(), "HOME".into()]
 }
@@ -385,6 +471,9 @@ pub struct GuardrailConfig {
     /// `requires_approval` in code.
     #[serde(default)]
     pub always_approve: Vec<String>,
+    /// Operator-supplied guardrails, run as programs. See `HookConfig`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hooks: Vec<HookConfig>,
     #[serde(default = "d_true")]
     pub enforce_select_only: bool,
     #[serde(default = "d_true")]
@@ -401,6 +490,7 @@ impl Default for GuardrailConfig {
             mask_pii: false,
             offline_only: false,
             always_approve: vec![],
+            hooks: vec![],
             enforce_select_only: true,
             auto_limit: true,
         }
@@ -560,6 +650,44 @@ impl Config {
                     .param("model", &m.name)
                     .param("base_url", &m.base_url)
                     .detail("offline_only is set but this model points off-host"));
+            }
+        }
+
+        let mut hook_names = std::collections::HashSet::new();
+        for h in &self.guardrails.hooks {
+            let bad = |d: String| {
+                Err(QuarryError::new(ErrorCode::ConfigInvalid)
+                    .param("hook", &h.name)
+                    .detail(d))
+            };
+            if h.name.trim().is_empty() {
+                return bad("a hook needs a name; it is what a refusal is traced to".into());
+            }
+            if !hook_names.insert(&h.name) {
+                return bad("duplicate hook name".into());
+            }
+            if h.stages.is_empty() {
+                return bad(
+                    "no stages, so this hook would never run; give it question, sql \
+                     and/or answer, or take it out"
+                        .into(),
+                );
+            }
+            if h.run.command.trim().is_empty() {
+                return bad("command is empty".into());
+            }
+            for name in &h.run.env {
+                if NEVER_PASS_ENV.iter().any(|d| d.eq_ignore_ascii_case(name)) {
+                    return bad(format!(
+                        "env lists {name}, which holds a secret this process must never see"
+                    ));
+                }
+            }
+            if h.timeout_ms == 0 {
+                return bad("timeout_ms must be at least 1".into());
+            }
+            if h.run.max_output_bytes == 0 {
+                return bad("max_output_bytes must be at least 1".into());
             }
         }
 

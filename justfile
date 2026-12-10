@@ -178,3 +178,12 @@ down:
 
 logs *ARGS:
     docker compose logs -f {{ARGS}}
+
+# Runs the hook the way Quarry does — no shell, one JSON object on stdin,
+# one verdict on stdout — so this finds out that a hook is not executable,
+# or needs an interpreter the service does not have on its PATH, before it
+# starts denying every question in production. Exits non-zero on a denial,
+# so it can also sit in a deployment check.
+[doc("Run one guardrail hook by hand: just hook-try SCRIPT question|sql|answer [SUBJECT]")]
+hook-try SCRIPT STAGE *SUBJECT:
+    @python3 scripts/hook_try.py {{SCRIPT}} {{STAGE}} {{quote(SUBJECT)}}

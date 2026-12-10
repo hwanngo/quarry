@@ -86,6 +86,37 @@ guardrails:
   offline_only: false        # true also forbids any off-host base_url
   always_approve: []
 
+  # Your own guardrails, run as programs. None by default: a deployment
+  # that configures none pays nothing for the feature.
+  #
+  # Quarry's own guardrails cover what Quarry can know about — that a
+  # statement writes, that a table is not allowed, that a function reads
+  # files. A hook is for what only you know: which columns your data
+  # agreement forbids, which questions must reach a person, what must never
+  # appear in an answer.
+  #
+  # Contract: one JSON object on stdin, one `{"allow": bool, "reason"?: str}`
+  # on stdout. A hook allows or denies; it cannot rewrite anything. Anything
+  # that is not a readable `allow` — a crash, a timeout, silence, a typo —
+  # is no verdict, and `on_error` decides, which denies by default.
+  #
+  # Each stage costs one process spawn in the path of an answer, so name
+  # only the stages a hook actually needs. See docs/configuration.md and
+  # examples/hooks/house_rules.py; try one with `just hook-try`.
+  #
+  # hooks:
+  #   - name: house-rules
+  #     stages: [question, sql, answer]
+  #     command: /usr/local/bin/house-rules
+  #     # args: []
+  #     timeout_ms: 2000
+  #     on_error: deny       # or `allow`, for an advisory hook only
+  #     env: [PATH, HOME]    # cleared otherwise; Quarry's own secrets are refused
+  #     # workdir: /var/lib/quarry/hooks
+  #     # docker:
+  #     #   image: quarry-hooks:1
+  #     #   network: none
+  #     #   memory: 128m
 cache:
   enabled: true
   ttl_s: 86400

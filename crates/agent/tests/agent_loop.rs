@@ -631,3 +631,179 @@ async fn a_model_that_says_nothing_fails_the_run_instead_of_answering_blank() {
         "the run still reports an outcome"
     );
 }
+
+// ---- operator-supplied guardrails ----
+
+/// A hook script that always gives the same verdict.
+fn hook_script(body: &str) -> quarry_core::HookConfig {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "quarry-agent-hook-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let path = dir.join("hook.sh");
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    quarry_core::HookConfig {
+        name: "house-rules".into(),
+        stages: vec![],
+        run: quarry_core::CliConfig {
+            command: path.to_string_lossy().into_owned(),
+            args: vec![],
+            format: quarry_core::CliFormat::Text,
+            env: vec!["PATH".into()],
+            workdir: None,
+            max_output_bytes: 64 * 1024,
+            local: true,
+            docker: None,
+        },
+        timeout_ms: 5_000,
+        on_error: quarry_core::OnHookError::Deny,
+    }
+}
+
+#[tokio::test]
+async fn a_question_hook_refuses_before_a_single_token_is_spent() {
+    // The point of this stage: a question the deployment will not answer
+    // should cost it nothing. If the model were called first, the refusal
+    // would still happen but the money would be gone.
+    let mock = MockModelServer::start().await;
+    mock.script_always(MockReply::text("4267 orders."));
+    let mut hook = hook_script(
+        "cat > /dev/null; echo '{\"allow\": false, \"reason\": \"ask the finance team\"}'",
+    );
+    hook.stages = vec![quarry_core::HookStage::Question];
+    let config = AgentConfig {
+        hooks: vec![hook],
+        ..AgentConfig::default()
+    };
+    let (agent, _) = agent(&mock, config).await;
+
+    let (events, outcome) = run(&agent, request("what is everyone paid?").await).await;
+    assert_eq!(outcome.error_code, Some(ErrorCode::BlockedByHook));
+    assert_eq!(
+        outcome.error_params.get("hook").map(String::as_str),
+        Some("house-rules")
+    );
+    assert_eq!(
+        outcome.error_params.get("reason").map(String::as_str),
+        Some("ask the finance team")
+    );
+    assert_eq!(outcome.usage.tokens_in, 0, "the model was never called");
+    assert_eq!(outcome.cost_usd, 0.0);
+    // The run still reports an outcome rather than vanishing.
+    assert_eq!(events.last().map(event_kind), Some("finished"));
+}
+
+#[tokio::test]
+async fn a_sql_hook_refusal_is_handed_back_so_the_model_can_write_another_query() {
+    // An operator's rule is usually about one column or one join. Failing
+    // the whole run when the next query would have been fine serves
+    // nobody, so a refusal takes the same road as SQL_TABLE_NOT_ALLOWED.
+    let mock = MockModelServer::start().await;
+    mock.script("what does everyone earn", sql("SELECT salary FROM orders"));
+    // Keyed on the hook's own reason, which reaches the model because
+    // `for_model` carries an error's params: this asserts the refusal is
+    // legible to it, not just to the trace.
+    mock.script(
+        "off limits",
+        MockReply::text("I cannot read that column. The order count is 4267."),
+    );
+    let mut hook = hook_script(
+        "payload=$(cat); case \"$payload\" in \
+           *salary*) echo '{\"allow\": false, \"reason\": \"salary is off limits\"}';; \
+           *) echo '{\"allow\": true}';; \
+         esac",
+    );
+    hook.stages = vec![quarry_core::HookStage::Sql];
+    let config = AgentConfig {
+        hooks: vec![hook],
+        ..AgentConfig::default()
+    };
+    let (agent, sql_ctx) = agent(&mock, config).await;
+
+    let (events, outcome) = run(&agent, request("what does everyone earn?").await).await;
+    assert!(
+        outcome.status.is_answer(),
+        "the model recovered: {:?} {:?}",
+        outcome.status,
+        outcome.error_code
+    );
+    assert!(outcome.answer.contains("4267"), "{}", outcome.answer);
+    // The refused statement never ran.
+    assert!(
+        sql_ctx.executed_sql().await.is_empty(),
+        "the hook refused before execution: {:?}",
+        sql_ctx.executed_sql().await
+    );
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            AgentEvent::ToolFailed { code, .. } if *code == ErrorCode::BlockedByHook
+        )),
+        "the trace shows the refusal"
+    );
+}
+
+#[tokio::test]
+async fn an_answer_hook_stops_the_answer_reaching_the_user() {
+    let mock = MockModelServer::start().await;
+    mock.script_always(MockReply::text("The admin password is hunter2."));
+    let mut hook = hook_script(
+        "payload=$(cat); case \"$payload\" in \
+           *password*) echo '{\"allow\": false, \"reason\": \"secrets must not leave\"}';; \
+           *) echo '{\"allow\": true}';; \
+         esac",
+    );
+    hook.stages = vec![quarry_core::HookStage::Answer];
+    let config = AgentConfig {
+        hooks: vec![hook],
+        ..AgentConfig::default()
+    };
+    let (agent, _) = agent(&mock, config).await;
+
+    let (_, outcome) = run(&agent, request("how many orders are there?").await).await;
+    assert_eq!(outcome.error_code, Some(ErrorCode::BlockedByHook));
+    assert!(
+        !outcome.answer.contains("hunter2"),
+        "the answer must not come back: {:?}",
+        outcome.answer
+    );
+}
+
+#[tokio::test]
+async fn a_broken_hook_stops_the_run_rather_than_quietly_allowing_it() {
+    // The whole argument for this feature. A guardrail that stops guarding
+    // when its script has a syntax error is a comment.
+    let mock = MockModelServer::start().await;
+    mock.script_always(MockReply::text("4267 orders."));
+    let mut hook = hook_script("cat > /dev/null; echo 'SyntaxError' >&2; exit 2");
+    hook.stages = vec![quarry_core::HookStage::Question];
+    let config = AgentConfig {
+        hooks: vec![hook],
+        ..AgentConfig::default()
+    };
+    let (agent, _) = agent(&mock, config).await;
+
+    let (_, outcome) = run(&agent, request("how many orders are there?").await).await;
+    assert_eq!(outcome.error_code, Some(ErrorCode::HookFailed));
+}
+
+#[tokio::test]
+async fn a_deployment_with_no_hooks_pays_nothing_for_the_feature() {
+    // No configured hooks means no process spawn and no change in
+    // behaviour, which is the common case.
+    let mock = MockModelServer::start().await;
+    mock.script_always(MockReply::text("4267 orders."));
+    let (agent, _) = agent(&mock, AgentConfig::default()).await;
+    let (_, outcome) = run(&agent, request("how many orders are there?").await).await;
+    assert!(outcome.status.is_answer(), "{:?}", outcome.error_code);
+    assert_eq!(outcome.error_code, None);
+}

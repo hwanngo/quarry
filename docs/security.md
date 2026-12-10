@@ -65,6 +65,92 @@ Three things keep it harmless, and the first is the weakest:
 The ordering is the point. If the only defence were the prompt, this section
 would be marketing.
 
+A deployment that wants a fourth layer — a classifier, a blocklist, a rule of
+its own — adds one as a hook; see the next section. Quarry ships none,
+because a rule invented here would be guesswork about your data.
+
+## Your own guardrails, as programs
+
+Everything above is what Quarry can know about: that a statement writes, that
+a table is not on the allowlist, that a function reads files. A deployment
+knows things Quarry cannot — which columns its data agreement forbids
+joining, which questions must reach a person, what must never appear in an
+answer. Those go in a **hook**: a program Quarry runs at one or more of three
+points.
+
+| Stage | When | What it is for |
+|---|---|---|
+| `question` | before the first model call | A question the deployment will not answer. Refusing here costs nothing — no tokens are spent. |
+| `sql` | before a statement executes | Rules the AST checks cannot express: a forbidden column, a join the data agreement bars, a cost ceiling. |
+| `answer` | before the answer reaches the user | The last place to catch something that should not leave the building. |
+
+The contract is one JSON object in, one verdict out:
+
+```
+stdin   {"stage", "question", "sql"?, "answer"?, "workspace_id", "locale"}
+stdout  {"allow": true}  |  {"allow": false, "reason": "..."}
+```
+
+```yaml
+guardrails:
+  hooks:
+    - name: house-rules
+      stages: [question, sql, answer]
+      command: /usr/local/bin/house-rules
+      timeout_ms: 2000
+      on_error: deny
+      env: [PATH, HOME]
+```
+
+`examples/hooks/house_rules.py` is a working one. `just hook-try
+./examples/hooks/house_rules.py sql "SELECT salary FROM staff"` runs it the
+way Quarry does, which is how you find out a hook is not executable before it
+starts denying every question.
+
+### Four decisions worth knowing
+
+**A hook cannot say yes by accident.** Allowing requires output that parses
+and says `allow`. A crash, a timeout, empty output, `{"allowed": true}`
+misspelled — all of these mean no verdict was reached, and `on_error`
+decides. It defaults to `deny`. A guardrail that stops guarding when its
+script has a syntax error is a comment, not a guardrail. `on_error: allow`
+exists for an advisory hook, where a failure is not a safety event; it is
+never the default.
+
+**A hook cannot rewrite anything.** It allows or it denies. A hook that could
+rewrite SQL would be a way around the AST checks that are the real guardrail,
+since the rewritten statement would never see them. A hook that could rewrite
+an answer would be editing what the user is told, from a config file,
+invisibly. Use `mask_pii` for redaction.
+
+**A refusal names its rule.** `BLOCKED_BY_HOOK` carries the hook's name and
+its reason, and the UI shows both. "Blocked" with nothing attached cannot be
+acted on by the person who hit it or by whoever wrote the rule.
+
+**A `sql` refusal is handed back to the model, not fatal.** An operator's rule
+is usually about one column, and failing the whole run when the next query
+would have been fine serves nobody — so it takes the same road as
+`SQL_TABLE_NOT_ALLOWED`: the model is told and may write something else,
+bounded by the repair limit. The `question` and `answer` stages do end the
+run; there is nothing left to retry.
+
+### What it costs, and what it can see
+
+Each stage is one process spawn in the path of an answer, so name only the
+stages a hook needs. The default timeout is 2s; it is time the user waits.
+
+A hook is confined exactly as a CLI-backed model is, through the same code:
+no shell, so nothing in a question or a query can become a command; the
+payload on stdin, never in an argument; the environment cleared and then only
+`env` names restored, with `DATABASE_URL`, `QUARRY_JWT_SECRET` and
+`QUARRY_ENCRYPTION_KEY` refused even when an operator lists them; a working
+directory that is not the server's; killed on timeout; output capped.
+Optionally in a container, via the same `docker:` block models use.
+
+One thing confinement does not solve: the payload carries the question, the
+query and the answer. A hook with network access can send those somewhere. It
+is your own script, but it is worth knowing before you give one `--network`.
+
 ## Secrets
 
 - `DATABASE_URL`, `QUARRY_JWT_SECRET` and `QUARRY_ENCRYPTION_KEY` are read

@@ -12,15 +12,11 @@
 //! about proving it rather than about parsing.
 
 use std::collections::BTreeMap;
-use std::process::Stdio;
-use std::time::Duration;
 
 use quarry_core::{
-    ChatRequest, ChatResponse, CliConfig, CliFormat, ContentBlock, DockerConfig, ErrorCode,
-    FinishReason, ModelConfig, QuarryError, Result, Role, Usage,
+    ChatRequest, ChatResponse, CliConfig, CliFormat, ContentBlock, ErrorCode, FinishReason,
+    ModelConfig, QuarryError, Result, Role, Usage,
 };
-use tokio::io::AsyncWriteExt;
-use tokio::process::Command;
 
 /// What the gateway gets back. Cost is separate from `ChatResponse` because
 /// a CLI can report real money spent, which Quarry's own per-token pricing
@@ -33,168 +29,78 @@ pub struct CliReply {
     pub reported_cost_usd: Option<f64>,
 }
 
-/// Build the process. Separate from running it so a test can read the
-/// command line without executing anything.
-pub fn build_command(cfg: &ModelConfig, cli: &CliConfig) -> Result<Command> {
-    let args: Vec<String> = cli
-        .args
-        .iter()
-        // The only interpolation there is. Nothing the user typed and
-        // nothing the model produced ever reaches an argument: the prompt
-        // goes on stdin, where it cannot be read as a flag.
-        .map(|a| a.replace("{model}", &cfg.model))
-        .collect();
-
-    let mut command = match &cli.docker {
-        None => {
-            let mut c = Command::new(&cli.command);
-            c.args(&args);
-            c
-        }
-        Some(d) => docker_command(cli, d, &args),
-    };
-
-    // Everything is cleared, then named variables are put back one at a
-    // time. The denylist in core is checked again here: config validation
-    // already refuses these, and this is the line that holds if someone
-    // builds a ModelConfig in code and skips validation.
-    command.env_clear();
-    for name in &cli.env {
-        if quarry_core::NEVER_PASS_ENV
-            .iter()
-            .any(|d| d.eq_ignore_ascii_case(name))
-        {
-            return Err(QuarryError::new(ErrorCode::ConfigInvalid)
-                .param("model", &cfg.name)
-                .param("env", name)
-                .detail("refused to pass a secret-bearing variable to a subprocess"));
-        }
-        if let Ok(value) = std::env::var(name) {
-            command.env(name, value);
-        }
-    }
-
-    // Not the server's working directory. A coding agent started in the
-    // deployment's own checkout can edit the thing that started it.
-    match &cli.workdir {
-        Some(dir) => command.current_dir(dir),
-        None => command.current_dir(std::env::temp_dir()),
-    };
-
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    Ok(command)
+/// Build the process, for a test that wants to read the command line.
+///
+/// A thin pass-through: the rules live in `quarry_sandbox::process`, one
+/// copy for this and for guardrail hooks, because they are only worth
+/// anything while every one of them holds.
+pub fn build_command(cfg: &ModelConfig, cli: &CliConfig) -> Result<tokio::process::Command> {
+    let args = render_args(cfg, cli);
+    quarry_sandbox::process::build(cli, &args).map_err(|e| from_process_error(&cfg.name, e))
 }
 
-/// `docker run` wrapping the configured command.
-fn docker_command(cli: &CliConfig, d: &DockerConfig, args: &[String]) -> Command {
-    let mut c = Command::new("docker");
-    // --rm so a run leaves nothing behind; -i because the prompt arrives on
-    // stdin and the container must keep it open.
-    c.args(["run", "--rm", "-i"]);
-    if d.read_only {
-        c.arg("--read-only");
+/// The one interpolation there is, and only from config. Nothing the user
+/// typed and nothing the model produced ever becomes an argument: the
+/// prompt goes on stdin, where it cannot be read as a flag.
+fn render_args(cfg: &ModelConfig, cli: &CliConfig) -> Vec<String> {
+    cli.args
+        .iter()
+        .map(|a| a.replace("{model}", &cfg.model))
+        .collect()
+}
+
+/// A process that would not run is this protocol's "connection refused".
+fn from_process_error(model: &str, e: quarry_sandbox::process::ProcessError) -> QuarryError {
+    use quarry_sandbox::process::ProcessError as P;
+    match e {
+        P::RefusedEnv { ref name } => QuarryError::new(ErrorCode::ConfigInvalid)
+            .param("model", model)
+            .param("env", name)
+            .detail(e.to_string()),
+        P::TooMuchOutput { bytes, cap, .. } => QuarryError::new(ErrorCode::ProviderBadResponse)
+            .param("model", model)
+            .param("bytes", bytes)
+            .param("cap", cap)
+            .detail("the command printed more than cli.max_output_bytes"),
+        P::TimedOut { .. } => QuarryError::new(ErrorCode::ProviderUnavailable)
+            .param("model", model)
+            .detail(e.to_string()),
+        P::CouldNotStart { ref command, .. } => QuarryError::new(ErrorCode::ProviderUnavailable)
+            .param("model", model)
+            .param("command", command)
+            .detail(e.to_string()),
+        P::Failed { .. } => QuarryError::new(ErrorCode::ProviderUnavailable)
+            .param("model", model)
+            .detail(e.to_string()),
     }
-    if let Some(n) = &d.network {
-        c.arg(format!("--network={n}"));
-    }
-    if let Some(m) = &d.memory {
-        c.arg(format!("--memory={m}"));
-    }
-    if let Some(cpus) = &d.cpus {
-        c.arg(format!("--cpus={cpus}"));
-    }
-    for m in &d.mounts {
-        c.arg("-v").arg(m);
-    }
-    // The allowlisted variables are named, not valued, on the command line:
-    // `docker run -e NAME` forwards it from our own environment, so no
-    // secret is ever written where `ps` can read it.
-    for name in &cli.env {
-        c.arg("-e").arg(name);
-    }
-    c.arg(&d.image);
-    c.arg(&cli.command).args(args);
-    c
 }
 
 /// Run the command and read its reply.
 pub async fn call(cfg: &ModelConfig, cli: &CliConfig, req: &ChatRequest) -> Result<CliReply> {
     let prompt = render_prompt(req);
-    let mut child = build_command(cfg, cli)?.spawn().map_err(|e| {
-        // A missing program is this protocol's "connection refused", and it
-        // is worth naming the command: the usual cause is a PATH that the
-        // service does not share with the operator's shell.
-        QuarryError::new(ErrorCode::ProviderUnavailable)
-            .param("model", &cfg.name)
-            .param("command", &cli.command)
-            .detail(e)
-    })?;
+    let args = render_args(cfg, cli);
+    let done = quarry_sandbox::process::run(
+        cli,
+        &args,
+        &prompt,
+        std::time::Duration::from_secs(cfg.timeout_s),
+    )
+    .await
+    .map_err(|e| from_process_error(&cfg.name, e))?;
 
-    if let Some(mut stdin) = child.stdin.take() {
-        // A CLI that stops reading early (it has what it needs, or it is
-        // about to fail) closes the pipe. That is EPIPE here, and it is not
-        // an error: let the exit status and stdout speak instead.
-        let _ = stdin.write_all(prompt.as_bytes()).await;
-        let _ = stdin.shutdown().await;
-    }
-
-    let timeout = Duration::from_secs(cfg.timeout_s);
-    let output = match tokio::time::timeout(timeout, child.wait_with_output()).await {
-        Ok(Ok(o)) => o,
-        Ok(Err(e)) => {
-            return Err(QuarryError::new(ErrorCode::ProviderUnavailable)
-                .param("model", &cfg.name)
-                .detail(e));
-        }
-        // `kill_on_drop` kills the child as `child` is dropped on the way
-        // out of this function, so a wedged CLI does not outlive the run.
-        Err(_) => {
-            return Err(QuarryError::new(ErrorCode::ProviderUnavailable)
-                .param("model", &cfg.name)
-                .param("timeout_s", cfg.timeout_s)
-                .detail("the command did not finish in time"));
-        }
-    };
-
-    if output.stdout.len() > cli.max_output_bytes {
-        return Err(QuarryError::new(ErrorCode::ProviderBadResponse)
-            .param("model", &cfg.name)
-            .param("bytes", output.stdout.len())
-            .param("cap", cli.max_output_bytes)
-            .detail("the command printed more than cli.max_output_bytes"));
-    }
-
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    if !output.status.success() {
+    if !done.success {
         // Both streams, because which one carries the reason is up to the
-        // program. `claude -p` exits 1 with an empty stderr and puts "Not
-        // logged in · Please run claude login" in its stdout JSON — the one
-        // thing an operator needs, and reporting stderr alone loses it.
-        //
-        // This stays in `detail`, which the API logs and withholds from the
-        // caller.
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let reason = [stderr.trim(), stdout.trim()]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join(" / ");
+        // program. This stays in `detail`, which the API logs and withholds
+        // from the caller.
         return Err(QuarryError::new(ErrorCode::ProviderUnavailable)
             .param("model", &cfg.name)
-            .param("exit", output.status.code().unwrap_or(-1).to_string())
+            .param("exit", done.code.unwrap_or(-1).to_string())
             .detail(format!(
                 "the command failed; it said {:.600}",
-                if reason.is_empty() {
-                    "nothing"
-                } else {
-                    &reason
-                }
+                done.reason()
             )));
     }
+    let stdout = done.stdout;
 
     match cli.format {
         CliFormat::ClaudeJson => parse_claude_json(cfg, &stdout, &prompt),

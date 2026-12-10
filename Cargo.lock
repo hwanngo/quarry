@@ -2746,6 +2746,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "quarry-core",
  "quarry-llm",
+ "quarry-sandbox",
  "rand 0.10.5",
  "reqwest",
  "serde",

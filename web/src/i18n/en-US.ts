@@ -240,6 +240,14 @@ export const enUS: Dictionary = {
     // allowance thinking and never start the answer.
     MODEL_SAID_NOTHING:
       'The model stopped without answering. If this keeps happening, its output limit is probably too low.',
+    // The rule's own words, because a refusal nobody can trace to a rule
+    // cannot be acted on — not by the person who hit it, not by whoever
+    // wrote it. {reason} is what the hook said; {hook} is its name.
+    BLOCKED_BY_HOOK: 'Blocked by this deployment\u2019s rule \u201c{hook}\u201d: {reason}',
+    // Deliberately not phrased as a refusal: nothing was decided about the
+    // request, so this is not the user's problem to solve.
+    HOOK_FAILED:
+      'A guardrail on this deployment could not run, so the request was stopped. Ask whoever administers it to check \u201c{hook}\u201d.',
     SQL_PARSE_FAILED: 'The query is not valid {dialect}.',
     SQL_MULTIPLE_STATEMENTS: 'Only one statement at a time.',
     SQL_WRITE_BLOCKED: 'Quarry reads data; it does not change it. {statement} was refused.',

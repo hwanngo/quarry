@@ -33,6 +33,15 @@ pub enum ErrorCode {
     /// `content`. Distinct from a bad response because the reply was
     /// well-formed; it just said nothing.
     ModelSaidNothing,
+    /// An operator's own guardrail refused this. Its `hook` and `reason`
+    /// params say which rule and why — the backend never writes the
+    /// sentence, and a refusal nobody can trace to a rule is useless.
+    BlockedByHook,
+    /// A guardrail could not reach a verdict — it crashed, timed out, or
+    /// said something unreadable — and is configured to deny when that
+    /// happens. Distinct from `BlockedByHook`: nothing was decided about
+    /// the request, so this is an operator's problem, not the user's.
+    HookFailed,
 
     // --- sql guardrails ---
     SqlParseFailed,
@@ -114,6 +123,12 @@ impl ErrorCode {
             // that lets the caller or the agent fix it.
             | QueryFailed
             | SqlRowLimitExceeded => 422,
+            // A deployment's own rule said no. The request was understood
+            // and refused, which is what 403 means.
+            BlockedByHook => 403,
+            // Nothing was decided: the guardrail itself is broken, and that
+            // is the operator's fault, not the caller's.
+            HookFailed => 500,
             RateLimited | ProviderRateLimited => 429,
             // The prompt did not fit. A payload problem, not a fault.
             ContextWindowExceeded => 413,

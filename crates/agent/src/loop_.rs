@@ -47,6 +47,9 @@ pub struct AgentConfig {
     pub row_limit: usize,
     pub timeout_ms: u64,
     pub locale: String,
+    /// The operator's own guardrails. Empty by default: a deployment that
+    /// configures none pays nothing for the feature.
+    pub hooks: Vec<quarry_core::HookConfig>,
 }
 
 impl Default for AgentConfig {
@@ -59,6 +62,7 @@ impl Default for AgentConfig {
             row_limit: 1000,
             timeout_ms: 15_000,
             locale: "en-US".into(),
+            hooks: Vec::new(),
         }
     }
 }
@@ -73,6 +77,7 @@ impl AgentConfig {
             row_limit: config.limits.sql_row_limit,
             timeout_ms: config.limits.sql_timeout_ms,
             locale: "en-US".into(),
+            hooks: config.guardrails.hooks.clone(),
         }
     }
 }
@@ -203,6 +208,12 @@ impl Agent {
                 locale: req.locale.clone(),
             })
             .await;
+
+        // Before the model, before retrieval is used, before a token is
+        // spent: a question the deployment will not answer should cost it
+        // nothing.
+        self.hooks(req, quarry_core::HookStage::Question, None, None)
+            .await?;
 
         let _ = events
             .send(AgentEvent::Retrieved {
@@ -388,6 +399,12 @@ impl Agent {
                 }
                 // The model answered.
                 answer = if text.is_empty() { answer } else { text };
+                // The last gate. A hook that refuses here fails the run
+                // rather than returning a redacted answer: a rewrite from
+                // a config file, invisible to the person reading it, is
+                // not something this should be able to do.
+                self.hooks(req, quarry_core::HookStage::Answer, None, Some(&answer))
+                    .await?;
                 return Ok(self
                     .finish(
                         req,
@@ -462,11 +479,37 @@ impl Agent {
                 }
 
                 let tool_started = Instant::now();
-                match self
-                    .registry
-                    .call(&call.name, call.arguments.clone(), &tool_ctx)
-                    .await
-                {
+                // The SQL stage of the operator's guardrails, on any tool
+                // call carrying a statement.
+                //
+                // A refusal here takes the same road as a refusal from the
+                // AST guardrails: the model is told, and may write a
+                // different query. An operator's rule is usually about one
+                // column or one join, and failing the whole run when the
+                // next query would have been fine serves nobody. The
+                // repair counter bounds it either way.
+                //
+                // Worth knowing: this sees the statement the model wrote,
+                // before Quarry rewrites it — so a `LIMIT` Quarry adds is
+                // not yet on it. The AST checks still run afterwards, so a
+                // hook can refuse but can never be the thing that lets
+                // something through.
+                let hook_verdict = match call.arguments.get("sql").and_then(|s| s.as_str()) {
+                    Some(sql) => {
+                        self.hooks(req, quarry_core::HookStage::Sql, Some(sql), None)
+                            .await
+                    }
+                    None => Ok(()),
+                };
+
+                match match hook_verdict {
+                    Err(e) => Err(e),
+                    Ok(()) => {
+                        self.registry
+                            .call(&call.name, call.arguments.clone(), &tool_ctx)
+                            .await
+                    }
+                } {
                     Ok(out) => {
                         last_failure = None;
                         repeats = 0;
@@ -539,6 +582,31 @@ impl Agent {
                 }
             }
         }
+    }
+
+    /// Ask the operator's guardrails about this stage.
+    ///
+    /// Returns immediately with none configured, so the call sites need no
+    /// `if` around them.
+    async fn hooks(
+        &self,
+        req: &RunRequest,
+        stage: quarry_core::HookStage,
+        sql: Option<&str>,
+        answer: Option<&str>,
+    ) -> Result<()> {
+        if self.config.hooks.is_empty() {
+            return Ok(());
+        }
+        let input = quarry_sandbox::hook::HookInput {
+            stage: stage.as_str(),
+            question: &req.question,
+            sql,
+            answer,
+            workspace_id: req.workspace_id.to_string(),
+            locale: &req.locale,
+        };
+        quarry_sandbox::hook::check(&self.config.hooks, stage, &input).await
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -233,6 +233,9 @@ export const viVN: Dictionary = {
     TOKEN_BUDGET_EXCEEDED: 'Câu hỏi này dùng hết ngân sách trước khi xong.',
     MODEL_SAID_NOTHING:
       'Mô hình dừng lại mà không trả lời. Nếu việc này lặp lại, nhiều khả năng giới hạn đầu ra của nó đang quá thấp.',
+    BLOCKED_BY_HOOK: 'Bị chặn bởi quy tắc \u201c{hook}\u201d của hệ thống này: {reason}',
+    HOOK_FAILED:
+      'Một lớp chắn của hệ thống này không chạy được, nên yêu cầu đã bị dừng. Hãy nhờ người quản trị kiểm tra \u201c{hook}\u201d.',
     SQL_PARSE_FAILED: 'Câu truy vấn không hợp lệ với {dialect}.',
     SQL_MULTIPLE_STATEMENTS: 'Chỉ một câu lệnh mỗi lần.',
     SQL_WRITE_BLOCKED: 'Quarry chỉ đọc dữ liệu, không sửa. {statement} đã bị từ chối.',

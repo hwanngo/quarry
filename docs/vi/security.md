@@ -67,6 +67,95 @@ Ba thứ giữ cho nó vô hại, và thứ đầu tiên là yếu nhất:
 Thứ tự ấy chính là điều đáng nói. Nếu phòng tuyến duy nhất là câu prompt thì
 mục này chỉ là lời quảng cáo.
 
+Nơi nào muốn thêm lớp thứ tư — một classifier, một danh sách chặn, một luật
+riêng — thì gắn vào bằng hook; xem mục ngay dưới. Quarry không kèm sẵn luật
+nào, vì một luật nghĩ ra ở đây chỉ là phỏng đoán về dữ liệu của bạn.
+
+## Hàng rào của riêng bạn, dưới dạng chương trình
+
+Tất cả những thứ trên là phần Quarry có thể tự biết: một câu lệnh có ghi,
+một bảng không nằm trong danh sách cho phép, một hàm đọc tệp. Nhưng mỗi nơi
+triển khai còn biết những thứ Quarry không thể biết — cột nào thoả thuận dữ
+liệu cấm nối, câu hỏi nào buộc phải đến tay một con người, thứ gì không bao
+giờ được xuất hiện trong câu trả lời. Những luật đó đặt vào **hook**: một
+chương trình Quarry gọi ở một trong ba điểm.
+
+| Chặng | Khi nào | Dùng để làm gì |
+|---|---|---|
+| `question` | trước lần gọi mô hình đầu tiên | Câu hỏi mà hệ thống này không trả lời. Từ chối ở đây không tốn gì — chưa tiêu một token nào. |
+| `sql` | trước khi câu lệnh chạy | Luật mà kiểm tra AST không diễn đạt được: một cột bị cấm, một phép nối thoả thuận dữ liệu không cho, một mức chi phí trần. |
+| `answer` | trước khi câu trả lời đến người dùng | Chỗ cuối cùng để chặn thứ không được phép ra khỏi nhà. |
+
+Giao kèo gọn: một đối tượng JSON vào, một phán quyết ra.
+
+```
+stdin   {"stage", "question", "sql"?, "answer"?, "workspace_id", "locale"}
+stdout  {"allow": true}  |  {"allow": false, "reason": "..."}
+```
+
+```yaml
+guardrails:
+  hooks:
+    - name: house-rules
+      stages: [question, sql, answer]
+      command: /usr/local/bin/house-rules
+      timeout_ms: 2000
+      on_error: deny
+      env: [PATH, HOME]
+```
+
+`examples/hooks/house_rules.py` là một hook chạy được. `just hook-try
+./examples/hooks/house_rules.py sql "SELECT salary FROM staff"` chạy nó đúng
+cách Quarry chạy — đó là cách bạn phát hiện hook không có quyền thực thi
+*trước khi* nó bắt đầu từ chối mọi câu hỏi.
+
+### Bốn quyết định đáng biết
+
+**Hook không thể vô tình nói có.** Muốn cho qua thì đầu ra phải đọc được và
+phải nói `allow`. Sập, quá hạn, không in gì, hay viết sai thành
+`{"allowed": true}` — tất cả đều có nghĩa là chưa có phán quyết nào, và
+`on_error` quyết định. Mặc định của nó là `deny`. Một lớp chắn ngừng chắn khi
+script của nó có lỗi cú pháp thì không phải lớp chắn, nó là một dòng ghi chú.
+`on_error: allow` có để dành cho hook mang tính tham khảo, nơi một lần lỗi
+không phải sự cố an toàn; nó không bao giờ là mặc định.
+
+**Hook không thể viết lại bất cứ thứ gì.** Nó cho qua hoặc chặn. Một hook
+được phép viết lại SQL sẽ thành đường lách qua chính các kiểm tra AST đang là
+hàng rào thật, vì câu lệnh đã viết lại sẽ không đi qua chúng nữa. Một hook
+được phép viết lại câu trả lời thì đang sửa điều người dùng được nghe, từ một
+tệp cấu hình, mà không ai thấy. Cần che dữ liệu thì dùng `mask_pii`.
+
+**Một lần chặn phải nêu tên luật.** `BLOCKED_BY_HOOK` mang theo tên hook và
+lý do, và giao diện hiện cả hai. Chữ "bị chặn" trơ trọi thì cả người gặp phải
+nó lẫn người viết ra luật đều không làm gì được.
+
+**Chặn ở chặng `sql` được trả lại cho mô hình, không giết cả lần chạy.** Luật
+của người vận hành thường chỉ về một cột, nên đánh sập cả lần chạy khi câu
+truy vấn kế tiếp lẽ ra vẫn ổn thì chẳng lợi cho ai — vì vậy nó đi đúng con
+đường của `SQL_TABLE_NOT_ALLOWED`: mô hình được cho biết và có thể viết câu
+khác, trong giới hạn số lần sửa. Chặng `question` và `answer` thì kết thúc
+lần chạy, vì không còn gì để thử lại.
+
+### Nó tốn gì, và nó thấy được gì
+
+Mỗi chặng là một lần sinh tiến trình nằm ngay trên đường ra câu trả lời, nên
+chỉ khai những chặng hook thực sự cần. Thời gian chờ mặc định là 2 giây, và
+đó là thời gian người dùng ngồi đợi.
+
+Hook bị giam đúng như một mô hình chạy bằng CLI, bằng cùng một đoạn mã: không
+có shell, nên không gì trong câu hỏi hay câu truy vấn trở thành câu lệnh được;
+dữ liệu đi qua stdin, không bao giờ qua tham số; môi trường bị xoá sạch rồi
+chỉ trả lại những tên trong `env`, còn `DATABASE_URL`, `QUARRY_JWT_SECRET` và
+`QUARRY_ENCRYPTION_KEY` thì bị từ chối ngay cả khi người vận hành tự khai;
+thư mục làm việc không phải thư mục của server; quá hạn thì bị giết; đầu ra
+có mức chặn. Có thể chạy trong container, qua đúng khối `docker:` mà mô hình
+dùng.
+
+Một điều việc giam giữ không giải quyết: dữ liệu gửi vào hook mang theo câu
+hỏi, câu truy vấn và câu trả lời. Một hook có mạng thì có thể gửi chúng đi đâu
+đó. Đó là script của chính bạn, nhưng nên biết trước khi cấp cho nó
+`--network`.
+
 ## Bí mật
 
 - `DATABASE_URL`, `QUARRY_JWT_SECRET` và `QUARRY_ENCRYPTION_KEY` chỉ đọc từ

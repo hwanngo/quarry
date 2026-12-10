@@ -10,7 +10,9 @@
 //! here must not be enough to write to a customer's database.
 
 pub mod allowlist;
+pub mod hook;
 pub mod policy;
+pub mod process;
 pub mod validate;
 
 pub use allowlist::Allowlist;

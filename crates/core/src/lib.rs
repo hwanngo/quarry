@@ -17,7 +17,8 @@ pub mod traits;
 
 pub use chart::{ChartKind, ChartSpec};
 pub use config::{
-    CliConfig, CliFormat, Config, DockerConfig, ModelConfig, NEVER_PASS_ENV, Protocol, ToolSupport,
+    CliConfig, CliFormat, Config, DockerConfig, HookConfig, HookStage, ModelConfig, NEVER_PASS_ENV,
+    OnHookError, Protocol, ToolSupport,
 };
 pub use error::{ErrorCode, QuarryError, Result};
 pub use ids::*;
