@@ -52,19 +52,25 @@ pub async fn list(
     .fetch_all(&state.db)
     .await?;
 
-    Ok(Json(rows.iter().map(row_to_summary).collect()))
+    let sources = rows
+        .iter()
+        .map(row_to_summary)
+        .collect::<Result<Vec<_>, sqlx::Error>>()?;
+    Ok(Json(sources))
 }
 
-fn row_to_summary(r: &sqlx::postgres::PgRow) -> SourceSummary {
-    SourceSummary {
-        id: SourceId::from(r.try_get::<uuid::Uuid, _>("id").unwrap_or_default()),
-        name: r.try_get("name").unwrap_or_default(),
-        kind: r.try_get("kind").unwrap_or_default(),
-        status: r.try_get("status").unwrap_or_else(|_| "unknown".into()),
+/// Fallible on purpose: a column that will not decode is a bug in the query
+/// above, and a default would show the caller a source that looks fine.
+fn row_to_summary(r: &sqlx::postgres::PgRow) -> Result<SourceSummary, sqlx::Error> {
+    Ok(SourceSummary {
+        id: SourceId::from(r.try_get::<uuid::Uuid, _>("id")?),
+        name: r.try_get("name")?,
+        kind: r.try_get("kind")?,
+        status: r.try_get("status")?,
         status_detail: r.try_get("status_detail").ok().flatten(),
         schema_synced_at: r.try_get("schema_synced_at").ok().flatten(),
-        table_count: r.try_get("table_count").unwrap_or(0),
-    }
+        table_count: r.try_get("table_count")?,
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -178,7 +184,7 @@ pub async fn detail(
     .await?;
 
     Ok(Json(SourceDetail {
-        summary: row_to_summary(&row),
+        summary: row_to_summary(&row)?,
         tables: stored_schema(&state, source_id).await?,
     }))
 }
@@ -206,17 +212,17 @@ async fn stored_schema(state: &AppState, source_id: SourceId) -> ApiResult<Vec<T
 
     let mut out: Vec<TableInfo> = Vec::new();
     for r in &rows {
-        let schema: String = r.try_get("table_schema").unwrap_or_default();
-        let name: String = r.try_get("table_name").unwrap_or_default();
+        let schema: String = r.try_get("table_schema")?;
+        let name: String = r.try_get("table_name")?;
         let column = ColumnInfo {
-            name: r.try_get("column_name").unwrap_or_default(),
-            data_type: r.try_get("data_type").unwrap_or_default(),
-            nullable: r.try_get("nullable").unwrap_or(true),
-            primary_key: r.try_get("primary_key").unwrap_or(false),
+            name: r.try_get("column_name")?,
+            data_type: r.try_get("data_type")?,
+            nullable: r.try_get("nullable")?,
+            primary_key: r.try_get("primary_key")?,
             references: r.try_get("references_to").ok().flatten(),
             description: r.try_get("description").ok().flatten(),
             description_vi: r.try_get("description_vi").ok().flatten(),
-            sensitive: r.try_get("sensitive").unwrap_or(false),
+            sensitive: r.try_get("sensitive")?,
         };
         match out.last_mut() {
             Some(t) if t.schema == schema && t.name == name => t.columns.push(column),

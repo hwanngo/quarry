@@ -130,10 +130,15 @@ impl MockModelServer {
     pub fn config(&self) -> quarry_core::Config {
         let yaml = serde_json::to_string(&serde_json::json!({
             "models": [
+                // Priced, so a test can tell a real cost from a zero: a
+                // free model makes "the cost is 0.00" indistinguishable from
+                // a cost that failed to decode and defaulted.
                 {"name": "fast", "protocol": "openai",
-                 "base_url": self.openai_base_url(), "model": "mock-fast"},
+                 "base_url": self.openai_base_url(), "model": "mock-fast",
+                 "price_in_per_mtok": 1.0, "price_out_per_mtok": 2.0},
                 {"name": "smart", "protocol": "openai",
-                 "base_url": self.openai_base_url(), "model": "mock-smart"}
+                 "base_url": self.openai_base_url(), "model": "mock-smart",
+                 "price_in_per_mtok": 10.0, "price_out_per_mtok": 20.0}
             ],
             "routing": {"default": "fast", "hard_questions": "smart"},
             "cache": {"enabled": false}

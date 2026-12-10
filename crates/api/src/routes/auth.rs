@@ -262,17 +262,19 @@ pub(crate) async fn memberships_of(
 
     Ok(rows
         .iter()
-        .map(|r| WorkspaceInfo {
-            id: WorkspaceId::from(r.try_get::<uuid::Uuid, _>("id").unwrap_or_default()),
-            name: r.try_get("name").unwrap_or_default(),
-            slug: r.try_get("slug").unwrap_or_default(),
-            role: r
-                .try_get::<String, _>("role")
-                .ok()
-                .and_then(|s| MemberRole::parse(&s))
-                .unwrap_or(MemberRole::Viewer),
+        .map(|r| {
+            Ok(WorkspaceInfo {
+                id: WorkspaceId::from(r.try_get::<uuid::Uuid, _>("id")?),
+                name: r.try_get("name")?,
+                slug: r.try_get("slug")?,
+                // A role that does not parse falls back to the LEAST
+                // privileged one, not to a default that grants more. This
+                // `unwrap_or` is a security decision, not a masked decode.
+                role: MemberRole::parse(&r.try_get::<String, _>("role")?)
+                    .unwrap_or(MemberRole::Viewer),
+            })
         })
-        .collect())
+        .collect::<Result<Vec<_>, sqlx::Error>>()?)
 }
 
 /// A URL-safe slug, with part of the id appended so two workspaces of the same

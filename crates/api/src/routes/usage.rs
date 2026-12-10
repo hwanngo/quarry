@@ -80,10 +80,10 @@ pub async fn usage(
 
     let totals_row = sqlx::query(
         "SELECT count(*) AS runs, \
-                coalesce(sum(tokens_in),0) AS tokens_in, \
-                coalesce(sum(tokens_out),0) AS tokens_out, \
-                coalesce(sum(tokens_cached),0) AS cache_hit_tokens, \
-                coalesce(sum(cost_usd),0) AS cost_usd, \
+                coalesce(sum(tokens_in),0)::bigint AS tokens_in, \
+                coalesce(sum(tokens_out),0)::bigint AS tokens_out, \
+                coalesce(sum(tokens_cached),0)::bigint AS cache_hit_tokens, \
+                coalesce(sum(cost_usd),0)::float8 AS cost_usd, \
                 count(*) FILTER (WHERE status = 'succeeded') AS succeeded, \
                 count(*) FILTER (WHERE status = 'failed') AS failed \
            FROM agent_runs \
@@ -108,8 +108,8 @@ pub async fn usage(
     .await?;
 
     let by_day = sqlx::query(
-        "SELECT day, sum(runs) AS runs, sum(tokens_in) AS tokens_in, \
-                sum(tokens_out) AS tokens_out, sum(cost_usd) AS cost_usd \
+        "SELECT day, sum(runs)::bigint AS runs, sum(tokens_in)::bigint AS tokens_in, \
+                sum(tokens_out)::bigint AS tokens_out, sum(cost_usd)::float8 AS cost_usd \
            FROM daily_usage \
           WHERE workspace_id = $1 AND day > current_date - $2::int \
           GROUP BY day ORDER BY day",
@@ -120,8 +120,8 @@ pub async fn usage(
     .await?;
 
     let by_model = sqlx::query(
-        "SELECT model, sum(runs) AS runs, sum(tokens_in) AS tokens_in, \
-                sum(tokens_out) AS tokens_out, sum(cost_usd) AS cost_usd \
+        "SELECT model, sum(runs)::bigint AS runs, sum(tokens_in)::bigint AS tokens_in, \
+                sum(tokens_out)::bigint AS tokens_out, sum(cost_usd)::float8 AS cost_usd \
            FROM daily_usage \
           WHERE workspace_id = $1 AND day > current_date - $2::int \
           GROUP BY model ORDER BY sum(cost_usd) DESC, sum(runs) DESC",
@@ -134,38 +134,46 @@ pub async fn usage(
     Ok(Json(UsageReport {
         days,
         totals: Totals {
-            runs: totals_row.try_get("runs").unwrap_or(0),
-            tokens_in: totals_row.try_get("tokens_in").unwrap_or(0),
-            tokens_out: totals_row.try_get("tokens_out").unwrap_or(0),
-            cost_usd: totals_row.try_get("cost_usd").unwrap_or(0.0),
-            succeeded: totals_row.try_get("succeeded").unwrap_or(0),
-            failed: totals_row.try_get("failed").unwrap_or(0),
-            cache_hit_tokens: totals_row.try_get("cache_hit_tokens").unwrap_or(0),
+            runs: totals_row.try_get("runs")?,
+            tokens_in: totals_row.try_get("tokens_in")?,
+            tokens_out: totals_row.try_get("tokens_out")?,
+            cost_usd: totals_row.try_get("cost_usd")?,
+            succeeded: totals_row.try_get("succeeded")?,
+            failed: totals_row.try_get("failed")?,
+            cache_hit_tokens: totals_row.try_get("cache_hit_tokens")?,
         },
+        // Decoded fallibly rather than with `unwrap_or`: a column that will
+        // not decode is a bug in the query, and a default silently reports a
+        // wrong day or a free run. That is how the NUMERIC cost column read
+        // as $0.00 everywhere until this query was written without the mask.
         by_day: by_day
             .iter()
-            .map(|r| DayUsage {
-                day: r.try_get("day").unwrap_or_default(),
-                runs: r.try_get("runs").unwrap_or(0),
-                tokens_in: r.try_get("tokens_in").unwrap_or(0),
-                tokens_out: r.try_get("tokens_out").unwrap_or(0),
-                cost_usd: r.try_get("cost_usd").unwrap_or(0.0),
+            .map(|r| {
+                Ok(DayUsage {
+                    day: r.try_get("day")?,
+                    runs: r.try_get("runs")?,
+                    tokens_in: r.try_get("tokens_in")?,
+                    tokens_out: r.try_get("tokens_out")?,
+                    cost_usd: r.try_get("cost_usd")?,
+                })
             })
-            .collect(),
+            .collect::<Result<Vec<_>, sqlx::Error>>()?,
         by_model: by_model
             .iter()
-            .map(|r| ModelUsage {
-                model: r.try_get("model").unwrap_or_default(),
-                runs: r.try_get("runs").unwrap_or(0),
-                tokens_in: r.try_get("tokens_in").unwrap_or(0),
-                tokens_out: r.try_get("tokens_out").unwrap_or(0),
-                cost_usd: r.try_get("cost_usd").unwrap_or(0.0),
+            .map(|r| {
+                Ok(ModelUsage {
+                    model: r.try_get("model")?,
+                    runs: r.try_get("runs")?,
+                    tokens_in: r.try_get("tokens_in")?,
+                    tokens_out: r.try_get("tokens_out")?,
+                    cost_usd: r.try_get("cost_usd")?,
+                })
             })
-            .collect(),
+            .collect::<Result<Vec<_>, sqlx::Error>>()?,
         latency: Latency {
-            p50_ms: latency_row.try_get("p50").unwrap_or(0),
-            p95_ms: latency_row.try_get("p95").unwrap_or(0),
-            max_ms: latency_row.try_get("worst").unwrap_or(0),
+            p50_ms: latency_row.try_get("p50")?,
+            p95_ms: latency_row.try_get("p95")?,
+            max_ms: latency_row.try_get("worst")?,
         },
     }))
 }

@@ -20,11 +20,16 @@ pub mod state;
 pub use state::{AppState, ServerConfig};
 
 use axum::Router;
+use axum::response::IntoResponse;
 use axum::routing::{delete, get, post};
+use quarry_core::{ErrorCode, QuarryError};
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
 use tower_http::limit::RequestBodyLimitLayer;
+use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
+
+use crate::error::ApiError;
 
 /// Build the router. Split out so tests can mount it on an ephemeral port.
 pub fn app(state: AppState) -> Router {
@@ -53,6 +58,7 @@ pub fn app(state: AppState) -> Router {
         )
         .route("/api/conversations", get(routes::runs::conversations))
         .route("/api/ask", post(routes::runs::ask))
+        .route("/api/runs", get(routes::runs::list))
         .route("/api/runs/{id}", get(routes::runs::detail))
         .route("/api/runs/{id}/cancel", post(routes::runs::cancel))
         .route("/api/runs/{id}/export", get(routes::runs::export))
@@ -75,10 +81,54 @@ pub fn app(state: AppState) -> Router {
         .merge(public)
         .merge(private)
         .layer(CompressionLayer::new())
+        // Permissive because the bundle is served from this same origin in
+        // production, so the browser makes no cross-origin request at all.
+        // The only caller that needs CORS is a developer's Vite server, and
+        // it is already proxying.
         .layer(CorsLayer::permissive())
         // A question is a few hundred bytes; a CSV upload is the only large
         // body, and it has its own cap.
         .layer(RequestBodyLimitLayer::new(32 * 1024 * 1024))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
+}
+
+/// Build the router and serve the web bundle from `dir`.
+///
+/// Same origin as the API, which is what lets the frontend use relative paths
+/// and means there is no CORS configuration to get wrong on an on-premise
+/// deployment.
+///
+/// Unmatched paths fall back to `index.html` rather than 404, because the
+/// router is client-side: a user who reloads on `/runs` must get the app, not
+/// a not-found page. Paths under `/api` are already matched above, so this
+/// cannot swallow a real 404 from the API.
+pub fn app_with_web(state: AppState, dir: impl AsRef<std::path::Path>) -> Router {
+    let dir = dir.as_ref();
+    let index = dir.join("index.html");
+    let spa = ServeDir::new(dir).fallback(ServeFile::new(index));
+
+    app(state).fallback(move |req: axum::extract::Request| {
+        let spa = spa.clone();
+        async move {
+            // An unmatched path under /api is a missing route, NOT a page the
+            // client router should handle. Without this, a call to an
+            // endpoint that does not exist gets index.html with a 200, the
+            // client tries to parse HTML as JSON, and the screen sits on its
+            // loading skeleton forever with nothing in the console.
+            //
+            // That is not hypothetical: it is how a missing `GET /api/runs`
+            // reached a browser looking like a successful request.
+            if req.uri().path().starts_with("/api/") {
+                return ApiError(
+                    QuarryError::new(ErrorCode::NotFound).param("path", req.uri().path()),
+                )
+                .into_response();
+            }
+            match tower::ServiceExt::oneshot(spa, req).await {
+                Ok(response) => response.into_response(),
+                Err(e) => ApiError(QuarryError::new(ErrorCode::Internal).detail(e)).into_response(),
+            }
+        }
+    })
 }

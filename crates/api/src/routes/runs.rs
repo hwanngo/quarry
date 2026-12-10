@@ -250,7 +250,7 @@ async fn conversation_history(
 
     let mut history = Vec::new();
     for r in rows.iter().rev() {
-        let q: String = r.try_get("question").unwrap_or_default();
+        let q: String = r.try_get("question")?;
         let a: Option<String> = r.try_get("answer").ok().flatten();
         history.push(Message::user(q));
         if let Some(a) = a {
@@ -531,6 +531,84 @@ pub struct StepDetail {
     pub duration_ms: i64,
 }
 
+/// One row per run, for the history screen.
+#[derive(Debug, Serialize)]
+pub struct RunSummary {
+    pub id: RunId,
+    pub question: String,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// How many steps the agent took, counted here rather than stored on the
+    /// run: the steps are the source of truth and a stored count can drift.
+    pub steps: i64,
+    pub cost_usd: f64,
+    pub latency_ms: i64,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ListQuery {
+    /// Filter by status, as the status enum spells it.
+    pub status: Option<String>,
+    pub limit: Option<i64>,
+}
+
+/// The run history for this workspace, newest first.
+pub async fn list(
+    State(state): State<AppState>,
+    identity: Identity,
+    Query(q): Query<ListQuery>,
+) -> ApiResult<Json<Vec<RunSummary>>> {
+    // Capped regardless of what the caller asks for: this feeds a table, and
+    // a client asking for a million rows should get a page, not an outage.
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+
+    // `status::text` for the same reason as in `detail`: sqlx cannot decode a
+    // Postgres enum into String, and the silent empty string it leaves behind
+    // showed every run as unknown in the UI.
+    //
+    // The status filter is bound, not interpolated, and compared against the
+    // cast text — so an unknown status matches nothing instead of erroring.
+    let rows = sqlx::query(
+        "SELECT r.id, r.question, r.status::text AS status, r.model, \
+                r.cost_usd::float8 AS cost_usd, \
+                r.latency_ms, r.created_at, \
+                (SELECT count(*) FROM agent_steps s WHERE s.run_id = r.id) AS steps \
+           FROM agent_runs r \
+          WHERE r.workspace_id = $1 \
+            AND ($2::text IS NULL OR r.status::text = $2) \
+          ORDER BY r.created_at DESC \
+          LIMIT $3",
+    )
+    .bind(identity.workspace_id.as_uuid())
+    .bind(q.status.as_deref())
+    .bind(limit)
+    .fetch_all(&state.db)
+    .await?;
+
+    let runs = rows
+        .iter()
+        .map(|row| {
+            Ok(RunSummary {
+                id: RunId::from(row.try_get::<uuid::Uuid, _>("id")?),
+                question: row.try_get("question")?,
+                status: row.try_get("status")?,
+                model: row
+                    .try_get::<Option<String>, _>("model")?
+                    .filter(|s| !s.is_empty()),
+                steps: row.try_get("steps")?,
+                cost_usd: row.try_get("cost_usd")?,
+                latency_ms: row.try_get("latency_ms")?,
+                created_at: row.try_get("created_at")?,
+            })
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()
+        .map_err(|e| ApiError(QuarryError::new(ErrorCode::Internal).detail(e)))?;
+
+    Ok(Json(runs))
+}
+
 pub async fn detail(
     State(state): State<AppState>,
     identity: Identity,
@@ -541,7 +619,8 @@ pub async fn detail(
     // `status` silently empty and the UI showed every run as unknown.
     let row = sqlx::query(
         "SELECT id, question, answer, status::text AS status, locale, sql_executed, \
-                tokens_in, tokens_out, tokens_cached, cost_usd, latency_ms, model, \
+                tokens_in, tokens_out, tokens_cached, cost_usd::float8 AS cost_usd, \
+                latency_ms, model, \
                 error_code, error_detail, created_at \
            FROM agent_runs WHERE id = $1 AND workspace_id = $2",
     )
@@ -560,43 +639,46 @@ pub async fn detail(
     .await?;
 
     Ok(Json(RunDetail {
-        id: RunId::from(row.try_get::<uuid::Uuid, _>("id").unwrap_or_default()),
-        question: row.try_get("question").unwrap_or_default(),
+        id: RunId::from(row.try_get::<uuid::Uuid, _>("id")?),
+        question: row.try_get("question")?,
         answer: row.try_get("answer").ok().flatten(),
         // No `unwrap_or_default` here: an empty status is what the bug above
         // looked like, and silently serving one again would hide a repeat.
         status: row
             .try_get("status")
             .map_err(|e| ApiError(QuarryError::new(ErrorCode::Internal).detail(e)))?,
-        locale: row.try_get("locale").unwrap_or_else(|_| "en-US".into()),
-        sql_executed: row.try_get("sql_executed").unwrap_or_default(),
+        locale: row.try_get("locale")?,
+        sql_executed: row.try_get("sql_executed")?,
         steps: steps
             .iter()
-            .map(|s| StepDetail {
-                seq: s.try_get("seq").unwrap_or(0),
-                kind: s.try_get("kind").unwrap_or_default(),
-                tool: s.try_get("tool").ok().flatten(),
-                output: s.try_get("output").ok().flatten(),
-                error_code: s.try_get("error_code").ok().flatten(),
-                error_detail: s.try_get("error_detail").ok().flatten(),
-                duration_ms: s.try_get("duration_ms").unwrap_or(0),
+            .map(|s| {
+                Ok(StepDetail {
+                    seq: s.try_get("seq")?,
+                    kind: s.try_get("kind")?,
+                    tool: s.try_get("tool").ok().flatten(),
+                    output: s.try_get("output").ok().flatten(),
+                    error_code: s.try_get("error_code").ok().flatten(),
+                    error_detail: s.try_get("error_detail").ok().flatten(),
+                    duration_ms: s.try_get("duration_ms")?,
+                })
             })
-            .collect(),
+            .collect::<Result<Vec<_>, sqlx::Error>>()?,
         usage: Usage {
-            tokens_in: row.try_get::<i64, _>("tokens_in").unwrap_or(0) as u64,
-            tokens_out: row.try_get::<i64, _>("tokens_out").unwrap_or(0) as u64,
-            cached_in: row.try_get::<i64, _>("tokens_cached").unwrap_or(0) as u64,
+            tokens_in: row.try_get::<i64, _>("tokens_in")? as u64,
+            tokens_out: row.try_get::<i64, _>("tokens_out")? as u64,
+            cached_in: row.try_get::<i64, _>("tokens_cached")? as u64,
         },
-        cost_usd: row.try_get("cost_usd").unwrap_or(0.0),
-        latency_ms: row.try_get("latency_ms").unwrap_or(0),
+        // No `unwrap_or` here: sqlx cannot decode NUMERIC into f64, so
+        // a missing cast would silently report every run as free. The cast
+        // above is what makes this read honest.
+        cost_usd: row.try_get("cost_usd")?,
+        latency_ms: row.try_get("latency_ms")?,
         model: row
             .try_get::<String, _>("model")
             .ok()
             .filter(|s| !s.is_empty()),
         error_code: row.try_get("error_code").ok().flatten(),
-        created_at: row
-            .try_get("created_at")
-            .unwrap_or_else(|_| chrono::Utc::now()),
+        created_at: row.try_get("created_at")?,
     }))
 }
 
@@ -659,16 +741,16 @@ pub async fn conversations(
 
     Ok(Json(
         rows.iter()
-            .map(|r| ConversationSummary {
-                id: ConversationId::from(r.try_get::<uuid::Uuid, _>("id").unwrap_or_default()),
-                title: r.try_get("title").unwrap_or_default(),
-                source_id: SourceId::from(
-                    r.try_get::<uuid::Uuid, _>("source_id").unwrap_or_default(),
-                ),
-                runs: r.try_get("runs").unwrap_or(0),
-                last_at: r.try_get("last_at").unwrap_or_else(|_| chrono::Utc::now()),
+            .map(|r| {
+                Ok(ConversationSummary {
+                    id: ConversationId::from(r.try_get::<uuid::Uuid, _>("id")?),
+                    title: r.try_get("title")?,
+                    source_id: SourceId::from(r.try_get::<uuid::Uuid, _>("source_id")?),
+                    runs: r.try_get("runs")?,
+                    last_at: r.try_get("last_at")?,
+                })
             })
-            .collect(),
+            .collect::<Result<Vec<_>, sqlx::Error>>()?,
     ))
 }
 

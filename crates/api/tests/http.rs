@@ -11,7 +11,6 @@
 use std::sync::Arc;
 
 use quarry_api::{AppState, ServerConfig, app};
-use quarry_core::Config;
 use quarry_llm::mock::{MockModelServer, MockReply};
 use serde_json::{Value, json};
 
@@ -109,6 +108,25 @@ impl Server {
             .await;
         assert_eq!(status, 200, "register failed: {body}");
         body["token"].as_str().expect("token").to_string()
+    }
+
+    /// Ask, then wait until the persistence task has written the run.
+    ///
+    /// The stream ends before that task drains, so anything reading
+    /// `agent_runs` or `daily_usage` right after `ask` can see a half-written
+    /// run: the row inserted but the tokens, cost and status not yet updated.
+    /// A browser hitting "open run" sees the same race; it just retries.
+    async fn ask_and_settle(&self, token: &str, source_id: &str, question: &str) -> String {
+        let events = self.ask(token, source_id, question).await;
+        let run_id = events[0].1["run_id"].as_str().expect("run id").to_string();
+        for _ in 0..60 {
+            let (status, body) = self.get(&format!("/api/runs/{run_id}"), Some(token)).await;
+            if status == 200 && body["status"] != "running" {
+                return run_id;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        }
+        panic!("the run was never recorded as finished: {run_id}");
     }
 
     /// Ask a question and collect the SSE stream as (event name, data).
@@ -532,8 +550,9 @@ async fn a_verified_query_that_the_guardrails_would_refuse_is_not_stored() {
         )
         .await;
     assert_eq!(status, 200);
-    let (_, list) = s.get("/api/verified", Some(&token)).await;
-    assert_eq!(list.as_array().unwrap().len(), 1);
+    let (status, list) = s.get("/api/verified", Some(&token)).await;
+    assert_eq!(status, 200, "{list}");
+    assert_eq!(list.as_array().expect("a JSON array").len(), 1, "{list}");
 }
 
 #[tokio::test]
@@ -666,4 +685,191 @@ async fn a_revoked_membership_invalidates_a_live_token() {
     // the membership check it would keep working until it expired.
     let (status, body) = s.get("/api/me", Some(&token)).await;
     assert_eq!(status, 401, "{body}");
+}
+
+#[tokio::test]
+async fn an_unknown_api_path_is_a_json_404_even_when_a_web_bundle_is_served() {
+    // The SPA fallback has to send unknown PAGE paths to index.html, because
+    // the router is client-side. Applied to /api it hides every missing
+    // route: the call gets HTML with a 200, the client parses it as JSON and
+    // fails silently, and the screen sits on its loading skeleton.
+    //
+    // That is how a missing `GET /api/runs` reached a browser looking like a
+    // successful request, with nothing in the console to say otherwise.
+    let url = skip_without_db!();
+    let s = start(&url).await;
+
+    let dir = std::env::temp_dir().join(format!("quarry-web-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("tempdir");
+    std::fs::write(
+        dir.join("index.html"),
+        "<!doctype html><title>Quarry</title>",
+    )
+    .expect("write index");
+
+    let state = AppState::new(
+        ServerConfig {
+            bind: "127.0.0.1:0".into(),
+            database_url: url.clone(),
+            jwt_secret: "0123456789abcdef0123456789abcdef".into(),
+            token_ttl_hours: 1,
+            encryption_key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".into(),
+            allow_registration: true,
+        },
+        Arc::new(s.mock.config()),
+    )
+    .await
+    .expect("state");
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let serve_dir = dir.clone();
+    tokio::spawn(async move {
+        axum::serve(listener, quarry_api::app_with_web(state, &serve_dir))
+            .await
+            .expect("serve");
+    });
+    let client = reqwest::Client::new();
+
+    // A page path the client router owns: index.html, so a deep link works.
+    let page = client
+        .get(format!("http://{addr}/runs"))
+        .send()
+        .await
+        .expect("page");
+    assert_eq!(page.status().as_u16(), 200);
+    let page_body = page.text().await.expect("body");
+    assert!(
+        page_body.contains("<title>Quarry</title>"),
+        "a deep link must serve the app: {page_body}"
+    );
+
+    // An API path with no route: a 404 the caller can act on.
+    let missing = client
+        .get(format!("http://{addr}/api/not-a-route"))
+        .send()
+        .await
+        .expect("api");
+    assert_eq!(missing.status().as_u16(), 404);
+    let body = missing.text().await.expect("body");
+    assert!(
+        !body.contains("<!doctype"),
+        "an API 404 must not be an HTML page: {body}"
+    );
+    let json: Value = serde_json::from_str(&body).expect("a JSON body");
+    assert_eq!(json["code"], "NOT_FOUND", "{body}");
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+async fn the_run_history_lists_this_workspaces_runs_newest_first() {
+    // The history screen's only endpoint. It did not exist: the client called
+    // it, the SPA fallback answered with index.html, and the screen showed a
+    // loading skeleton forever.
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    let token = s.register(&email("history")).await;
+
+    let (status, empty) = s.get("/api/runs", Some(&token)).await;
+    assert_eq!(status, 200, "{empty}");
+    assert_eq!(
+        empty.as_array().map(Vec::len),
+        Some(0),
+        "a new workspace has no runs"
+    );
+
+    let source_id = s.add_source(&token).await;
+    s.mock.script_always(MockReply::text("4267 orders."));
+    s.ask_and_settle(&token, &source_id, "how many orders are there?")
+        .await;
+    s.ask_and_settle(&token, &source_id, "how many customers are there?")
+        .await;
+
+    let (status, listed) = s.get("/api/runs", Some(&token)).await;
+    assert_eq!(status, 200);
+    let runs = listed.as_array().expect("a JSON array").clone();
+    assert_eq!(runs.len(), 2, "both runs: {listed}");
+
+    // Newest first, so the history screen opens on what just happened.
+    assert_eq!(runs[0]["question"], "how many customers are there?");
+    assert_eq!(runs[1]["question"], "how many orders are there?");
+
+    // The fields the table renders. `status` is the one that was silently
+    // empty until the enum was cast to text.
+    for run in &runs {
+        assert!(
+            !run["status"].as_str().unwrap_or_default().is_empty(),
+            "status must not be empty: {run}"
+        );
+        assert!(run["latency_ms"].is_number(), "latency: {run}");
+        assert!(run["cost_usd"].is_number(), "cost: {run}");
+        assert!(run["created_at"].is_string(), "created_at: {run}");
+    }
+
+    // Another workspace's runs are not in this list.
+    let stranger = s.register(&email("stranger")).await;
+    let (_, theirs) = s.get("/api/runs", Some(&stranger)).await;
+    assert_eq!(
+        theirs.as_array().map(Vec::len),
+        Some(0),
+        "a run must not cross the tenant boundary: {theirs}"
+    );
+}
+
+#[tokio::test]
+async fn usage_reports_a_real_cost_once_there_are_runs() {
+    // The fresh-workspace test above never decodes a usage row, because there
+    // are none — so it could not catch this: `cost_usd` is NUMERIC, sqlx
+    // cannot decode NUMERIC into f64, and `unwrap_or(0.0)` turned that
+    // failure into "every run was free" on every screen that showed a price.
+    let url = skip_without_db!();
+    let s = start(&url).await;
+    let token = s.register(&email("usage")).await;
+    let source_id = s.add_source(&token).await;
+
+    s.mock.script_always(MockReply::text("4267 orders."));
+    s.ask_and_settle(&token, &source_id, "how many orders are there?")
+        .await;
+
+    let (status, usage) = s.get("/api/usage", Some(&token)).await;
+    assert_eq!(status, 200, "{usage}");
+
+    let total = usage["totals"]["cost_usd"].as_f64().expect("a cost number");
+    assert!(total > 0.0, "a priced model must cost something: {usage}");
+
+    // The per-day and per-model breakdowns are the rows the fresh-workspace
+    // test never reaches.
+    let by_day = usage["by_day"].as_array().expect("by_day");
+    assert_eq!(by_day.len(), 1, "one day of usage: {usage}");
+    assert!(
+        by_day[0]["cost_usd"].as_f64().unwrap_or(0.0) > 0.0,
+        "{usage}"
+    );
+
+    let by_model = usage["by_model"].as_array().expect("by_model");
+    assert_eq!(by_model.len(), 1, "one model used: {usage}");
+    assert_eq!(by_model[0]["model"], "fast");
+    assert!(
+        by_model[0]["cost_usd"].as_f64().unwrap_or(0.0) > 0.0,
+        "{usage}"
+    );
+
+    // And the same cost reaches the run's own record, through a different
+    // query that had the same mask on it.
+    let (_, runs) = s.get("/api/runs", Some(&token)).await;
+    let run_cost = runs[0]["cost_usd"].as_f64().expect("a run cost");
+    assert!(
+        run_cost > 0.0,
+        "the run history must show the cost too: {runs}"
+    );
+
+    let id = runs[0]["id"].as_str().expect("id");
+    let (_, detail) = s.get(&format!("/api/runs/{id}"), Some(&token)).await;
+    assert!(
+        detail["cost_usd"].as_f64().unwrap_or(0.0) > 0.0,
+        "the run detail must show the cost too: {detail}"
+    );
 }

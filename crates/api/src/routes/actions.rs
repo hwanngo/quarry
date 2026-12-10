@@ -45,22 +45,26 @@ pub async fn list(
     .fetch_all(&state.db)
     .await?;
 
-    Ok(Json(
-        rows.iter()
-            .map(|r| PendingAction {
-                id: ActionId::from(r.try_get::<uuid::Uuid, _>("id").unwrap_or_default()),
-                run_id: RunId::from(r.try_get::<uuid::Uuid, _>("run_id").unwrap_or_default()),
-                tool: r.try_get("tool").unwrap_or_default(),
-                summary: r.try_get("summary").unwrap_or_default(),
-                payload: r.try_get("payload").unwrap_or(serde_json::Value::Null),
-                status: r.try_get("status").unwrap_or_default(),
-                created_at: r
-                    .try_get("created_at")
-                    .unwrap_or_else(|_| chrono::Utc::now()),
+    // Decoded fallibly: a column that will not decode is a bug in the query,
+    // and a default turns it into a wrong value the UI shows as fact.
+    let actions = rows
+        .iter()
+        .map(|r| {
+            Ok(PendingAction {
+                id: ActionId::from(r.try_get::<uuid::Uuid, _>("id")?),
+                run_id: RunId::from(r.try_get::<uuid::Uuid, _>("run_id")?),
+                tool: r.try_get("tool")?,
+                summary: r.try_get("summary")?,
+                payload: r.try_get("payload")?,
+                status: r.try_get("status")?,
+                created_at: r.try_get("created_at")?,
+                // Genuinely optional: the run may have been deleted.
                 question: r.try_get("question").ok().flatten(),
             })
-            .collect(),
-    ))
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()?;
+
+    Ok(Json(actions))
 }
 
 #[derive(Debug, Serialize)]
@@ -112,8 +116,8 @@ pub async fn approve(
         }));
     };
 
-    let tool: String = row.try_get("tool").unwrap_or_default();
-    let payload: serde_json::Value = row.try_get("payload").unwrap_or(serde_json::Value::Null);
+    let tool: String = row.try_get("tool")?;
+    let payload: serde_json::Value = row.try_get("payload")?;
 
     // Execution is per-tool and only the write tools reach here. None of the
     // shipped connectors can write yet, so this records the refusal rather

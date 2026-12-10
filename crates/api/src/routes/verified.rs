@@ -31,7 +31,8 @@ pub async fn list(
     identity: Identity,
 ) -> ApiResult<Json<Vec<VerifiedQuery>>> {
     let rows = sqlx::query(
-        "SELECT id, source_id, question, sql, locale, use_count, created_at \
+        "SELECT id, source_id, question, sql, locale, use_count::bigint AS use_count, \
+                created_at \
            FROM verified_queries WHERE workspace_id = $1 \
           ORDER BY use_count DESC, created_at DESC LIMIT 500",
     )
@@ -41,20 +42,18 @@ pub async fn list(
 
     Ok(Json(
         rows.iter()
-            .map(|r| VerifiedQuery {
-                id: r.try_get("id").unwrap_or_default(),
-                source_id: SourceId::from(
-                    r.try_get::<uuid::Uuid, _>("source_id").unwrap_or_default(),
-                ),
-                question: r.try_get("question").unwrap_or_default(),
-                sql: r.try_get("sql").unwrap_or_default(),
-                locale: r.try_get("locale").unwrap_or_else(|_| "en-US".into()),
-                use_count: r.try_get("use_count").unwrap_or(0),
-                created_at: r
-                    .try_get("created_at")
-                    .unwrap_or_else(|_| chrono::Utc::now()),
+            .map(|r| {
+                Ok(VerifiedQuery {
+                    id: r.try_get("id")?,
+                    source_id: SourceId::from(r.try_get::<uuid::Uuid, _>("source_id")?),
+                    question: r.try_get("question")?,
+                    sql: r.try_get("sql")?,
+                    locale: r.try_get("locale")?,
+                    use_count: r.try_get("use_count")?,
+                    created_at: r.try_get("created_at")?,
+                })
             })
-            .collect(),
+            .collect::<Result<Vec<_>, sqlx::Error>>()?,
     ))
 }
 
