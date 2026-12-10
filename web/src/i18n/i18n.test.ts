@@ -1,3 +1,10 @@
+// This test reads both dictionaries off disk to compare them, so it needs
+// node's types. Loaded for this file alone rather than added to
+// tsconfig.app.json's `types`, which would let application code reach for
+// `process` and `fs` without the compiler objecting. vitest 3 happened to
+// pull these in through `vitest/globals`; vitest 4 does not, which is how the
+// dependency came to light.
+/// <reference types="node" />
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'

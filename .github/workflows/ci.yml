@@ -71,7 +71,12 @@ jobs:
     defaults: { run: { working-directory: web } }
     steps:
       - uses: actions/checkout@v5
+      # The version is given here because this step runs at the repository
+      # root, where there is no package.json for the action to read
+      # `packageManager` from. web/package.json pins the same version for
+      # anyone working locally.
       - uses: pnpm/action-setup@v4
+        with: { version: 12.28.0 }
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
