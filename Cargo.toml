@@ -50,7 +50,7 @@ schemars = { version = "1", features = ["chrono04", "uuid1"] }
 utoipa = { version = "6", features = ["axum_extras", "chrono", "uuid"] }
 
 # --- sql / files ---
-sqlparser = "0.64"
+sqlparser = { version = "0.64", features = ["visitor"] }
 duckdb = "1.20001"
 csv = "1"
 
