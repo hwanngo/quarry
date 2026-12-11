@@ -183,6 +183,32 @@ fn docker_command(cli: &CliConfig, d: &DockerConfig, args: &[String]) -> Command
     c
 }
 
+/// `ETXTBSY`: the same number on Linux and macOS.
+const TEXT_FILE_BUSY: i32 = 26;
+
+/// Start it, trying again while the program file is "busy".
+///
+/// Exec fails with `ETXTBSY` while any process holds the file open for
+/// writing. A script written a moment ago is in that state for as long as
+/// some other thread's child is between `fork` and `exec`, because that
+/// child inherited the writer's descriptor and closes it only on `exec`.
+/// The window is microseconds and passes by itself, so waiting it out is
+/// the fix: Cargo does the same. A file that stays busy is still an error,
+/// after about 300 ms.
+async fn spawn(command: &mut Command) -> std::io::Result<tokio::process::Child> {
+    let mut wait = Duration::from_millis(5);
+    for _ in 0..6 {
+        match command.spawn() {
+            Err(e) if e.raw_os_error() == Some(TEXT_FILE_BUSY) => {
+                tokio::time::sleep(wait).await;
+                wait *= 2;
+            }
+            started => return started,
+        }
+    }
+    command.spawn()
+}
+
 /// Run it, write `payload` to its stdin, and read what it says.
 pub async fn run(
     cli: &CliConfig,
@@ -190,12 +216,13 @@ pub async fn run(
     payload: &str,
     timeout: Duration,
 ) -> Result<Completed, ProcessError> {
-    let mut child = build(cli, args)?
-        .spawn()
-        .map_err(|source| ProcessError::CouldNotStart {
-            command: cli.command.clone(),
-            source,
-        })?;
+    let mut child =
+        spawn(&mut build(cli, args)?)
+            .await
+            .map_err(|source| ProcessError::CouldNotStart {
+                command: cli.command.clone(),
+                source,
+            })?;
 
     if let Some(mut stdin) = child.stdin.take() {
         // A program that stops reading early — it has what it needs, or it
