@@ -60,10 +60,12 @@ export function Sources() {
         const isOpen = open === source.id
         return (
           <Card key={source.id}>
-            <CardHeader>
+            {/* Wraps on a phone: the name keeps its width and the status and
+                sync button move to a second line instead of out of the card. */}
+            <CardHeader className="flex-wrap gap-y-2">
               <button
                 type="button"
-                className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
+                className="flex min-w-0 flex-[1_1_auto] cursor-pointer items-center gap-2 text-left"
                 onClick={() => setOpen(isOpen ? null : source.id)}
                 aria-expanded={isOpen}
               >
@@ -72,12 +74,12 @@ export function Sources() {
                 ) : (
                   <ChevronRight className="size-4 shrink-0" aria-hidden />
                 )}
-                <span className="truncate text-[14px] font-medium">{source.name}</span>
+                <span className="min-w-0 truncate text-[14px] font-medium">{source.name}</span>
                 <span className="shrink-0 text-[12px] text-muted-foreground">
                   {dict.sourceKind[source.kind]}
                 </span>
               </button>
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="ml-auto flex shrink-0 items-center gap-2">
                 <SourceStatusPill status={source.status} />
                 <span className="hidden text-[12px] text-muted-foreground sm:inline">
                   {source.schema_synced_at
