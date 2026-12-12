@@ -131,7 +131,7 @@ fn a_hook_that_denies_says_which_rule_and_why() {
         )
         .await
         .expect_err("denied");
-        assert_eq!(err.code, ErrorCode::BlockedByHook);
+        assert_eq!(err.code, ErrorCode::BlockedByHook, "{err:?}");
         assert_eq!(
             err.params.get("hook").map(String::as_str),
             Some("house-rules")
@@ -182,7 +182,7 @@ fn a_hook_that_crashes_denies() {
         let err = check(&[h], HookStage::Sql, &input("q", Some("SELECT 1")))
             .await
             .expect_err("denied");
-        assert_eq!(err.code, ErrorCode::HookFailed);
+        assert_eq!(err.code, ErrorCode::HookFailed, "{err:?}");
         assert!(
             err.detail.as_deref().unwrap_or("").contains("NameError"),
             "the script's own output is the diagnosis: {:?}",
@@ -201,7 +201,7 @@ fn a_hook_that_was_never_executable_denies() {
         let err = check(&[h], HookStage::Sql, &input("q", Some("SELECT 1")))
             .await
             .expect_err("denied");
-        assert_eq!(err.code, ErrorCode::HookFailed);
+        assert_eq!(err.code, ErrorCode::HookFailed, "{err:?}");
     });
 }
 
@@ -217,7 +217,7 @@ fn a_hook_that_hangs_denies_and_does_not_hang_the_run() {
         let err = check(&[h], HookStage::Sql, &input("q", Some("SELECT 1")))
             .await
             .expect_err("denied");
-        assert_eq!(err.code, ErrorCode::HookFailed);
+        assert_eq!(err.code, ErrorCode::HookFailed, "{err:?}");
         assert!(
             started.elapsed() < std::time::Duration::from_secs(10),
             "the wait is bounded, took {:?}",
@@ -235,7 +235,7 @@ fn a_hook_that_prints_nothing_denies() {
         let err = check(&[h], HookStage::Sql, &input("q", Some("SELECT 1")))
             .await
             .expect_err("denied");
-        assert_eq!(err.code, ErrorCode::HookFailed);
+        assert_eq!(err.code, ErrorCode::HookFailed, "{err:?}");
     });
 }
 
@@ -253,7 +253,7 @@ fn a_hook_that_misspells_its_verdict_denies() {
             .expect_err("denied");
         // Parses as a verdict with `allow` defaulting to false, so this is a
         // denial rather than a failure — either way the run stops.
-        assert_eq!(err.code, ErrorCode::BlockedByHook);
+        assert_eq!(err.code, ErrorCode::BlockedByHook, "{err:?}");
     });
 }
 
@@ -267,7 +267,7 @@ fn a_hook_that_prints_prose_denies() {
         let err = check(&[h], HookStage::Sql, &input("q", Some("SELECT 1")))
             .await
             .expect_err("denied");
-        assert_eq!(err.code, ErrorCode::HookFailed);
+        assert_eq!(err.code, ErrorCode::HookFailed, "{err:?}");
         assert!(
             err.detail
                 .as_deref()
@@ -433,7 +433,7 @@ fn a_hook_with_no_stages_is_refused_rather_than_silently_doing_nothing() {
         "guardrails:\n  hooks:\n    - name: house\n      stages: []\n      command: /bin/true\n",
     )
     .expect_err("refused");
-    assert_eq!(err.code, ErrorCode::ConfigInvalid);
+    assert_eq!(err.code, ErrorCode::ConfigInvalid, "{err:?}");
     assert!(
         err.detail.as_deref().unwrap_or("").contains("never run"),
         "{:?}",
@@ -448,7 +448,7 @@ fn a_hook_may_not_be_handed_a_secret() {
          command: /bin/true\n      env: [PATH, QUARRY_ENCRYPTION_KEY]\n",
     )
     .expect_err("refused");
-    assert_eq!(err.code, ErrorCode::ConfigInvalid);
+    assert_eq!(err.code, ErrorCode::ConfigInvalid, "{err:?}");
     assert!(
         err.detail
             .as_deref()
@@ -468,7 +468,7 @@ fn two_hooks_may_not_share_a_name() {
          command: /bin/true\n",
     )
     .expect_err("refused");
-    assert_eq!(err.code, ErrorCode::ConfigInvalid);
+    assert_eq!(err.code, ErrorCode::ConfigInvalid, "{err:?}");
 }
 
 #[test]
