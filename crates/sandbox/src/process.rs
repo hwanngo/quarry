@@ -19,11 +19,13 @@
 //! implementations of them would agree right up until one was edited.
 
 use std::process::Stdio;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use quarry_core::{CliConfig, DockerConfig, NEVER_PASS_ENV};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
+use tokio::task::JoinHandle;
 
 /// What went wrong before the program could answer.
 ///
@@ -198,7 +200,7 @@ const TEXT_FILE_BUSY: i32 = 26;
 async fn spawn(command: &mut Command) -> std::io::Result<tokio::process::Child> {
     let mut wait = Duration::from_millis(5);
     for _ in 0..6 {
-        match command.spawn() {
+        match start(command) {
             Err(e) if e.raw_os_error() == Some(TEXT_FILE_BUSY) => {
                 tokio::time::sleep(wait).await;
                 wait *= 2;
@@ -206,8 +208,31 @@ async fn spawn(command: &mut Command) -> std::io::Result<tokio::process::Child> 
             started => return started,
         }
     }
+    start(command)
+}
+
+/// One spawn in this process at a time.
+///
+/// Creating a pipe and marking it close-on-exec is two steps on macOS, and
+/// a `fork` in another thread landing between them leaves the new child
+/// holding a copy of a pipe that is none of its business. Whichever
+/// descriptor it caught, the owner pays for it: a stdin we have closed
+/// still has a writer, so the program waits for an EOF that never comes
+/// and is reported as having timed out; a stdout we are reading still has
+/// a writer, so EOF never ends the read; the script we have just written
+/// is still open for writing, so the exec is refused with `ETXTBSY`. All
+/// three were seen in CI and in test runs on a developer's machine.
+///
+/// Serialising the spawns removes the window rather than coping with what
+/// comes out of it, and every subprocess this workspace starts comes
+/// through here. A spawn does not wait for the program it starts, so the
+/// lock is held for the length of a `fork` and an `exec`.
+fn start(command: &mut Command) -> std::io::Result<tokio::process::Child> {
+    let _one_at_a_time = SPAWNING.lock().unwrap_or_else(|held| held.into_inner());
     command.spawn()
 }
+
+static SPAWNING: Mutex<()> = Mutex::new(());
 
 /// Run it, write `payload` to its stdin, and read what it says.
 pub async fn run(
@@ -232,9 +257,29 @@ pub async fn run(
         let _ = stdin.shutdown().await;
     }
 
-    let output = match tokio::time::timeout(timeout, child.wait_with_output()).await {
-        Ok(Ok(o)) => o,
+    // Drained as it arrives, each stream in a task of its own. A program
+    // that fills the pipe buffer blocks on its own write until someone
+    // reads, so collecting only after it exits would be a deadlock for any
+    // program that prints more than a pipe holds.
+    let stdout = Arc::new(Mutex::new(Vec::new()));
+    let stderr = Arc::new(Mutex::new(Vec::new()));
+    let mut readers = Vec::new();
+    if let Some(pipe) = child.stdout.take() {
+        readers.push(tokio::spawn(drain(pipe, Arc::clone(&stdout))));
+    }
+    if let Some(pipe) = child.stderr.take() {
+        readers.push(tokio::spawn(drain(pipe, Arc::clone(&stderr))));
+    }
+
+    // Waiting on the program, not on EOF. EOF needs every writer to be
+    // closed, and a program may leave a child of its own holding the write
+    // end — or another thread's spawn may have leaked this pipe into an
+    // unrelated child — so EOF can be arbitrarily later than the answer,
+    // or never come. The exit is what says the program has finished.
+    let status = match tokio::time::timeout(timeout, child.wait()).await {
+        Ok(Ok(s)) => s,
         Ok(Err(source)) => {
+            stop(readers);
             return Err(ProcessError::Failed {
                 command: cli.command.clone(),
                 source,
@@ -243,6 +288,7 @@ pub async fn run(
         // `kill_on_drop` kills the child as `child` is dropped on the way
         // out, so a wedged program does not outlive the call.
         Err(_) => {
+            stop(readers);
             return Err(ProcessError::TimedOut {
                 command: cli.command.clone(),
                 after: timeout,
@@ -250,18 +296,67 @@ pub async fn run(
         }
     };
 
-    if output.stdout.len() > cli.max_output_bytes {
+    // It has exited, so everything it wrote is already in the pipe and one
+    // more read collects it. Anything that has not arrived within this
+    // window is being held by something that is not the program, and is
+    // not worth hanging the answer on.
+    for mut reader in readers {
+        if tokio::time::timeout(AFTER_EXIT, &mut reader).await.is_err() {
+            reader.abort();
+        }
+    }
+
+    let stdout = take(&stdout);
+    let stderr = take(&stderr);
+
+    if stdout.len() > cli.max_output_bytes {
         return Err(ProcessError::TooMuchOutput {
             command: cli.command.clone(),
-            bytes: output.stdout.len(),
+            bytes: stdout.len(),
             cap: cli.max_output_bytes,
         });
     }
 
     Ok(Completed {
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        success: output.status.success(),
-        code: output.status.code(),
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+        success: status.success(),
+        code: status.code(),
     })
+}
+
+/// How long output may still be arriving after the program has exited.
+const AFTER_EXIT: Duration = Duration::from_millis(200);
+
+/// Read one stream into `into` until it ends.
+///
+/// Appending as it goes, rather than returning at the end, is what lets a
+/// reader be given up on without losing what it had already collected.
+async fn drain<R: AsyncRead + Unpin>(mut pipe: R, into: Arc<Mutex<Vec<u8>>>) {
+    let mut buf = [0u8; 8192];
+    loop {
+        match pipe.read(&mut buf).await {
+            Ok(0) | Err(_) => return,
+            Ok(n) => match into.lock() {
+                Ok(mut held) => held.extend_from_slice(&buf[..n]),
+                Err(_) => return,
+            },
+        }
+    }
+}
+
+/// Give up on the readers, so a pipe nobody will close does not leave a
+/// task behind for the rest of the process's life.
+fn stop(readers: Vec<JoinHandle<()>>) {
+    for reader in readers {
+        reader.abort();
+    }
+}
+
+/// What a reader collected, whether or not it was allowed to finish.
+fn take(buf: &Arc<Mutex<Vec<u8>>>) -> Vec<u8> {
+    match buf.lock() {
+        Ok(mut held) => std::mem::take(&mut held),
+        Err(poisoned) => poisoned.into_inner().clone(),
+    }
 }
