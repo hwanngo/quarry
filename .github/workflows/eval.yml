@@ -1,10 +1,17 @@
 name: eval
 
-# Not on every push: a full run is 135 questions against a real model, which
-# costs either money or an hour of a self-hosted runner. Nightly and on
-# demand, with the result kept as an artifact so two runs can be compared.
+# On demand only: a full run is 135 questions against a real model, which
+# costs either money or an hour of a self-hosted runner. The result is kept
+# as an artifact so two runs can be compared.
+#
+# There is no cron here on purpose. config.yaml points `fast` and `smart` at
+# http://localhost:11435, a llama-swap server on the operator's own machine,
+# so a nightly run on a GitHub-hosted runner reaches nothing: every case
+# fails PROVIDER_UNAVAILABLE and the schedule mails the owner a red run it
+# could never have passed. Bring the cron back together with a runner that
+# can see a model — `runs-on: self-hosted` on that host, or a cloud model
+# configured and its key in the repository's secrets.
 on:
-  schedule: [{ cron: '0 18 * * *' }]
   workflow_dispatch:
     inputs:
       model:
