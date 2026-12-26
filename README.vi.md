@@ -1,3 +1,5 @@
+<img src="web/public/favicon.svg" alt="Quarry logo" width="96" height="96">
+
 # Quarry
 
 **Hỏi dữ liệu kinh doanh của bạn. Nhận một con số, kèm câu truy vấn đã tạo ra nó.**

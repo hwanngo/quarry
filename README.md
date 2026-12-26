@@ -1,3 +1,5 @@
+<img src="web/public/favicon.svg" alt="Quarry logo" width="96" height="96">
+
 # Quarry
 
 **Ask your business data a question. Get a number, and the query that produced it.**
