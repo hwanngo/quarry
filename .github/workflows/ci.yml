@@ -1,8 +1,12 @@
 name: ci
 
 on:
-  push: { branches: [main] }
+  # A change that only touches docs has nothing to build or test.
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE*']
   pull_request:
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE*']
   workflow_dispatch:
 
 concurrency:
